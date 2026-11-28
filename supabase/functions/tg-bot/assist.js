@@ -364,7 +364,7 @@ export function entryLimit(nowMs) {
 }
 
 // ---------------- /setup ----------------
-// ctx: { levels, quote, atr5, trend, adrUsed, nowMs, news }
+// ctx: { levels, quote, atr5, trend, adrUsed, nowMs, news, unit } — unit is 1 or 0.5, default 1
 export function validity(ctx) {
   const lim = entryLimit(ctx.nowMs);
   if (lim.closed) return { closed: lim.closed };
@@ -391,7 +391,12 @@ function candidate(ctx, L, dir) {
   else if (risk + atr5 > MAX_SL_USD) reject = "حد ضرر به‌اضافه‌ی نوسان معمول قیمت بیش از ۹ دلار می‌شود که زیاد است";
   else if (dist > 4 * atr5) reject = "قیمت از سطح مناسب خیلی دور است";
   else if ((t1.tp - mid) * dir <= 0 || room < Math.max(1, 0.5 * Math.abs(sl - mid))) reject = "تا سطح بعدی جای کافی برای سود نیست";
-  const rr = (Math.abs(t1.tp - mid) * RATE[1] - FEE) / (Math.abs(sl - mid) * RATE[1] + FEE);
+  // D-05 (2026-11-28, same fix as ZARVA Map v2.1): RR is unit-aware. The 14,000 toman fee is
+  // charged once per ticket, so a 0.5U trade pays the same fee on half the per-dollar value:
+  // tpu is 40000 for 0.5U and 80000 for 1U; any other unit falls back to 1U.
+  const unit = ctx.unit === 0.5 ? 0.5 : 1;
+  const tpu = RATE[unit];
+  const rr = (Math.abs(t1.tp - mid) * tpu - FEE) / (Math.abs(sl - mid) * tpu + FEE);
   if (!reject && rr < 0.6) reject = "سود احتمالی نسبت به ضرر کم است";
   const roundNearSL = R5(sl - 1, sl + 1).length > 0;
   const obvious = L.kinds.some((k) => /high|low|PDH|PDL/i.test(k));
@@ -407,7 +412,7 @@ function candidate(ctx, L, dir) {
   const halfFa = dir < 0 ? (half === "better" ? "بالای" : "پایین") : (half === "better" ? "پایین" : "بالای");
   const halfWhy = inside ? "قیمت همین الان در این بازه است" : half === "better" ? "قیمت بهتری دارد" : "زودتر پر می‌شود";
   return { side: dir > 0 ? "BUY" : "SELL", dir, lo, hi, best, worst, sl, tp1: t1.tp, tp2: t2.tp, tp1Level: t1.level, tp2Level: t2.level,
-    level: L, rr: r2(rr), dist: r2(dist), inside, factors: Object.fromEntries(Object.entries(f).map(([k, v]) => [k, r2(v)])),
+    level: L, rr: r2(rr), unit, dist: r2(dist), inside, factors: Object.fromEntries(Object.entries(f).map(([k, v]) => [k, r2(v)])),
     score: sc.score, reason: sc.reason, half, halfFa, halfWhy, invalid: sl, reject };
 }
 export function buildSetups(ctx) {
