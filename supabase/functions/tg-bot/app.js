@@ -9,7 +9,7 @@ import { CAL, CAL_HELP, STATUS_FA, basisStats, basisStatus, parseDuka, pickFeed,
 import { sessionDate, offsetOf, CHAT_ID, teh, normalize, handle, send, tg, dispatch, verifyOidc, ANNOUNCE, HELP, menuCalls, MENU_VERSION, weekendClosed, alertWindow, closedLine, channelChat, publicReply, MIRROR_CMDS, GROUP_CMDS, GROUP_COOLDOWN_MS, forexOpen } from "./lib.js";
 import * as A from "./assist.js";
 
-export const BUILD = "2026-11-21-assistant-v5.3-nyhours";
+export const BUILD = "2026-11-28-assistant-v5.4-d05";
 const DUKA = (side, ts) => "https://freeserv.dukascopy.com/2.0/index.php?path=chart%2Fjson3&instrument=XAU%2FUSD" +
   `&offer_side=${side}&interval=1MIN&splits=true&stocks=true&limit=30&time_direction=N&timestamp=${ts}&jsonp=_cb`;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -190,7 +190,9 @@ export function makeApp(cfg) {
     // /setup
     if (!q || !live) return NO_FEED;
     if (q.ageS > 600) return "**⚠️ داده‌ی قیمت عقب است**\n~~آخرین قیمت مال بیش از ۱۰ دقیقه پیش است، پس ستاپ داده نمی‌شود~~";
-    const ctx = { levels, quote: q, atr5, trend, adrUsed: Number.isFinite(adrUsed) ? adrUsed : NaN, nowMs, news: row.news };
+    // D-05 wiring (option A, 2026-11-28): the owner's unit is 1 (chosen 2026-11-25), so RR is
+    // computed unit-aware in assist.js with tpu 80000; production behaviour for 1U is unchanged.
+    const ctx = { levels, quote: q, atr5, trend, adrUsed: Number.isFinite(adrUsed) ? adrUsed : NaN, nowMs, news: row.news, unit: 1 };
     const v = A.validity(ctx);
     const ns = A.noSetupMsg(v, nowMs);
     if (ns) return ns;
