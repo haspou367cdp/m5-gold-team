@@ -3,7 +3,7 @@
 // usage: node supabase/functions/tg-bot/test_assist.mjs
 import { makeApp } from "./app.js";
 import * as A from "./assist.js";
-import { render, HELP, COMMANDS, levelsMsg } from "./lib.js";
+import { render, HELP, COMMANDS, levelsMsg, faDate } from "./lib.js";
 let fails = 0;
 const check = (n, c) => { console.log((c ? "PASS " : "FAIL ") + n); if (!c) fails++; };
 const SB = "https://x.supabase.co", GID = "-1001958445009", OWNER = "45639251";
@@ -37,7 +37,7 @@ const LEVELS = (p) => ({ computed_at_tehran: "2026-11-18 18:25:00", adr_used_pct
     { side: "support", kinds: ["H1 swing low"], price_dg: p - 7.4, zone_dg: [p - 8.9, p - 5.9], label_fa: "سوئینگ H1", strength: "strong", touches_m15_3d: 1, distance_atr: -1.8 },
     { side: "support", kinds: ["Week low"], price_dg: p - 19.6, zone_dg: [p - 21.1, p - 18.1], label_fa: "کف هفته", strength: "weak", touches_m15_3d: 0, distance_atr: -4.9 }] } });
 const TGCALLS = [];
-const DB = { row: { state: { equity_toman: 5689600, channel_id: GID, levels: LEVELS(3530) }, news: { windows: [] }, version: 0 }, vault: { tg_webhook_secret: "W".repeat(64), telegram_bot_token: "1:T" } };
+const DB = { row: { state: { equity_toman: 5689600, channel_id: GID, levels: LEVELS(3530), news_fetched_at: "2026-11-18 18:00" }, news: { windows: [] }, version: 0 }, vault: { tg_webhook_secret: "W".repeat(64), telegram_bot_token: "1:T" } };
 const SETUPS = [], SENT = [];
 const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (url, init = {}) => {
@@ -86,7 +86,7 @@ async function tick(key = DB.vault.tg_webhook_secret) {
 }
 const plain = (h) => h.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const ALL = [];
-const rules = (t) => !/زیان|قوی|داریاگلد|دریا گلد|مسئولیت|توصیه‌ی سرمایه|بسته شدن|پشت سطح|می‌خواهی |صبر کن |ببین|بگذار~|بخری|بفروشی/.test(t);
+const rules = (t) => !/زیان|(?<![\u0600-\u06FF])قوی(?![\u0600-\u06FF])|داریاگلد|دریا گلد|مسئولیت|توصیه‌ی سرمایه|بسته شدن|پشت سطح|می‌خواهی |صبر کن |ببین|بگذار~|بخری|بفروشی/.test(t);   // N-01: «قوی» is a word ban (levels), not a substring — «تقویم» must pass
 
 // ================= pure helpers =================
 check("emaLast = pandas ewm(adjust=False)", Math.abs(A.emaLast([1, 2, 3], 2) - (2 / 3 * 3 + 1 / 3 * (2 / 3 * 2 + 1 / 3 * 1))) < 1e-9);
@@ -137,6 +137,9 @@ check("inside a news window: no setup, says until when", v.news && A.noSetupMsg(
 v = A.validity(baseCtx({ news: newsAt("2026-11-18T18:20", "2026-11-18T19:00", "C") }));
 check("tier C news does not block setups", !v.news);
 check("Friday after 23:30: setup says entries are closed", A.noSetupMsg(A.validity(baseCtx({ nowMs: ms("2026-11-20T20:05:00Z") })), 0).includes("جمعه از ساعت 23:30 ورود جدید بسته است"));
+check("stale news calendar (N-01): validity refuses with stale, plain refusal text", A.validity(baseCtx({ newsFresh: false })).stale === true &&
+  A.noSetupMsg(A.validity(baseCtx({ newsFresh: false })), ms("2026-11-18T15:00:00Z")).includes("تقویم خبری به‌روز نیست") &&
+  A.validity(baseCtx()).why === "time");   // newsFresh not passed: old behaviour kept
 
 // setups
 const res = A.buildSetups(baseCtx());
@@ -220,6 +223,11 @@ ALL.push(...out.map((x) => x.text));
 check("owner /setup: setup card in private chat and every shown setup logged silently (origin owner)", out.length === 1 && String(out[0].chat_id) === OWNER &&
   out[0].text.includes("ستاپ‌ها") && SETUPS.length >= 1 && SETUPS.every((x) => x.origin === "owner" && x.valid_until && x.score >= 0 && x.dg_bid_offset !== undefined));
 check("setup ids match the table check (^U-\\d{14}-[og][BS]\\d-[a-z0-9]{1,6}$)", SETUPS.every((x) => /^U-\d{14}-[og][BS]\d-[a-z0-9]{1,6}$/.test(x.id)));
+{ DB.row.state.levels.computed_at_tehran = "2026-11-16 23:15:00";   // N-02: two days old — a Monday snapshot
+  out = await owner("/setup");
+  check("old snapshot from another day: the note names the day, not only the hour", out.length === 1 && out[0].text.includes("سطح‌ها مربوط به ساعت ۲۳:۱۵") &&
+    out[0].text.includes("دوشنبه ۲۵ آبان"));   // 2026-11-16 = دوشنبه ۲۵ آبان (rendered Persian digits)
+  DB.row.state.levels.computed_at_tehran = "2026-11-18 18:25:00"; }
 check("owner /setup is not mirrored to the group", out.every((x) => String(x.chat_id) !== GID));
 const nLog = SETUPS.length;
 out = await owner("/signal");
@@ -278,8 +286,14 @@ out = await owner("/trend");
 check("Saturday /trend: last data + closed line", out.length === 1 && out[0].text.includes("جهت بزرگ بازار") && out[0].text.includes("بازار بسته است"));
 // Monday 03:00 Tehran: market open (from 01:30) → commands answer normally; Monday 01:00 → closed line with the 01:30 reopen
 CLOCK = U("2026-11-22T23:30:00Z");
+DB.row.state.news_fetched_at = "2026-11-23 02:30";   // N-01: fresh calendar for Monday 03:00 Tehran
 out = await owner("/setup");
 check("Monday 03:00 /setup works (market open from 01:30)", out.length === 1 && out[0].text.includes("ستاپ‌ها") && out[0].text.includes("قیمت الان") && !out[0].text.includes("بازار بسته است"));
+{ const nStale = SETUPS.length;
+  DB.row.state.news_fetched_at = "2026-11-18 18:00";   // N-01: > 30 h old at Monday 03:00 Tehran
+  out = await owner("/setup");
+  check("stale news calendar (N-01): /setup refuses, no setup logged", out.length === 1 && out[0].text.includes("تقویم خبری به‌روز نیست") && SETUPS.length === nStale);
+  DB.row.state.news_fetched_at = "2026-11-23 02:30"; }
 out = await owner("/trend");
 check("Monday 03:00 /trend: no closed line", out.length === 1 && out[0].text.includes("روند طلا") && !out[0].text.includes("بازار بسته است"));
 CLOCK = U("2026-11-22T21:30:00Z");
@@ -346,6 +360,7 @@ check("no alert or assistant reply ever went to the group except member-requeste
 // ================= wording rules =================
 ALL.push(HELP, ...COMMANDS.map((c) => c.description), ...SENT.map((x) => x.text));
 check("wording: never «زیان», «قوی», «داریاگلد», or disclaimer lines", ALL.every(rules));
+check("wording rule: «قوی» as a word is banned, «تقویم» is not", !rules("سطح قوی است") && rules("تقویم خبری به‌روز نیست"));
 check("menu: no digits in descriptions; /setup /e /trend present", COMMANDS.every((c) => !/\d/.test(c.description)) && ["setup", "e", "trend"].every((k) => COMMANDS.some((c) => c.command === k)));
 check("ZWNJ: half-spaces in common words (دقیقه‌ای، هم‌جهت، نقشه‌ی)", tm.includes("دقیقه‌ای") && msgO.includes("نقشه‌ی") && A.trendSummary(down).line.includes("هم‌جهت") && msgO.includes("هم‌جهت"));
 { const lm = levelsMsg(LEVELS(3530), CLOCK); ALL.push(lm);
