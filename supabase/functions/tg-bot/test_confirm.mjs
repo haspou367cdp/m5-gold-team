@@ -77,7 +77,11 @@ check("qualifies: RED -> no alert", qualifies(cand(90), conf("RED")).reason === 
 check("qualifies: AMBER + credibility 69 -> no alert", qualifies(cand(69), conf("AMBER")).reason === "amber_low_credibility");
 check("qualifies: AMBER + credibility 70 -> alert, TP1 only", (() => { const q = qualifies(cand(70), conf("AMBER")); return q.alert && q.tp === "TP1 only"; })());
 check("qualifies: GREEN + credibility 80 -> alert, TP1+TP2", (() => { const q = qualifies(cand(80), conf("GREEN")); return q.alert && q.tp === "TP1+TP2"; })());
-check("qualifies: GREEN + credibility 30 -> alert with low-credibility flag", (() => { const q = qualifies(cand(30), conf("GREEN")); return q.alert && q.lowCredibility === true; })());
+check("qualifies: GREEN + credibility 69 -> alert (first live GREEN would pass the floor)", (() => { const q = qualifies(cand(69), conf("GREEN")); return q.alert && q.tp === "TP1+TP2"; })());
+check("qualifies: GREEN + credibility 40 -> alert, boundary of the floor", (() => { const q = qualifies(cand(40), conf("GREEN")); return q.alert && q.tp === "TP1+TP2"; })());
+check("qualifies: GREEN + credibility 39 -> no alert", qualifies(cand(39), conf("GREEN")).reason === "green_low_credibility");
+check("qualifies: GREEN + credibility 30 -> no alert (floor 40)", qualifies(cand(30), conf("GREEN")).reason === "green_low_credibility");
+check("qualifies: GREEN + credibility 0 -> no alert", qualifies(cand(0), conf("GREEN")).reason === "green_low_credibility");
 // --- watchKey: stable and distinct
 check("watchKey stable, distinct per setup", watchKey("2026-11-30", "BUY", 3660, 3662, 3655) === watchKey("2026-11-30", "BUY", 3660, 3662, 3655) &&
   watchKey("2026-11-30", "BUY", 3660, 3662, 3655) !== watchKey("2026-11-30", "SELL", 3660, 3662, 3655));
