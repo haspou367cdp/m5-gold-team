@@ -14,7 +14,7 @@ import { sessionDate, offsetOf, CHAT_ID, teh, normalize, handle, send, tg, dispa
 import * as A from "./assist.js";
 import * as C from "./confirm.js";
 
-export const BUILD = "2026-11-30-assistant-v5.7-greenfloor";
+export const BUILD = "2026-11-30-assistant-v5.8-alertfields";
 const DUKA = (side, ts) => "https://freeserv.dukascopy.com/2.0/index.php?path=chart%2Fjson3&instrument=XAU%2FUSD" +
   `&offer_side=${side}&interval=1MIN&splits=true&stocks=true&limit=30&time_direction=N&timestamp=${ts}&jsonp=_cb`;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -182,6 +182,13 @@ export function makeApp(cfg) {
     const live = mkt ? A.trendsOf(mkt, "live") : null;
     const snapTrend = snap && snap.trend ? Object.fromEntries(A.TFS.map((tf) => [tf, (snap.trend[tf] || {}).trend || "خنثی"])) : null;
     const trend = live || snapTrend;
+    // Alert fields (2026-11-30, v5.8): the per-timeframe trend (H4/H1/M15/M5, from the /trend
+    // logic) rides on every /watch answer once known, so the alert worker can fill the
+    // trend line without a separate /trend call. entryReason (below) is the candidate's own
+    // one-sentence credibility explanation (scoreSetup reason); there is NO setup-pattern
+    // name in the bot (no sweep/MSS/FVG classification exists), so /watch carries no
+    // setupName — that template line must be dropped, not guessed.
+    base.trend = trend;
     const levels = A.snapLevels(A.rebaseSnap(snap, A.levelOffset(s)));
     if (!levels.length) return { ...base, reason: "no_levels" };
     if (!q || !live) return { ...base, reason: "no_feed" };
@@ -209,13 +216,14 @@ export function makeApp(cfg) {
     if (!good.length) {
       const first = picks[0];
       return { ...base, reason: first ? first.qd.reason : "no_setup", band: first ? first.qd.band : null,
-        dir: first ? first.c.side : null, credibility: first ? first.c.score : null, confirm: first ? confOf(first) : null };
+        dir: first ? first.c.side : null, credibility: first ? first.c.score : null, confirm: first ? confOf(first) : null,
+        entryReason: first ? first.c.reason : null };
     }
     good.sort((a, b) => ((b.qd.band === "GREEN" ? 1 : 0) - (a.qd.band === "GREEN" ? 1 : 0)) || b.confirm.score - a.confirm.score || b.c.score - a.c.score);
     const best = good[0];
     return { ...base, alert: true, reason: "ok", key: C.watchKey(teh(now).date, best.c.side, best.c.lo, best.c.hi, best.c.sl),
       band: best.qd.band, dir: best.c.side, credibility: best.c.score, confirm: confOf(best),
-      tp: best.qd.tp, lowCredibility: !!best.qd.lowCredibility };
+      tp: best.qd.tp, lowCredibility: !!best.qd.lowCredibility, entryReason: best.c.reason };
   }
   async function onAssist(a, { group }) {
     const now = clock(), nowMs = now.getTime(), open = forexOpen(now);
