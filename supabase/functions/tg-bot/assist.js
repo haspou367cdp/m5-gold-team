@@ -24,7 +24,7 @@ export const MAX_SL_USD = 9;          // owner t244u: block when SL distance + M
 export const TF_MS = { M5: 3e5, M15: 9e5, H1: 3.6e6, H4: 1.44e7 };
 const LOOK_MS = { H4: 20 * 864e5, H1: 8 * 864e5, M15: 2 * 864e5, M5: 864e5 };   // = tools/levels.py swings lookback
 export const TFS = ["M5", "M15", "H1", "H4"];
-export const TF_FA = { M5: "۵ دقیقه‌ای", M15: "۱۵ دقیقه‌ای", H1: "۱ ساعته", H4: "۴ ساعته" };
+export const TF_FA = { M5: "5 دقیقه‌ای", M15: "15 دقیقه‌ای", H1: "1 ساعته", H4: "4 ساعته" };
 // Plain-language words (owner t240u-t243u: every message must be clear to a complete beginner)
 const ARROW = { "صعودی": "⬆️", "نزولی": "⬇️", "خنثی": "➖", "نامشخص": "❔" };
 const GO = { "صعودی": "رو به بالا می‌رود", "نزولی": "رو به پایین می‌رود", "خنثی": "جهت مشخصی ندارد" };
@@ -209,19 +209,19 @@ export function trendSummary(t) {
     const pull = ["M15", "M5"].filter((tf) => t[tf] === opp), same = ["M15", "M5"].filter((tf) => t[tf] === higher);
     const big = `جهت بزرگ بازار ${higher} است (قیمت در ساعت‌های اخیر بیشتر ${higher === UP ? "بالا" : "پایین"} رفته)`;
     if (same.length === 2) line = `${big} و حرکت کوتاه‌مدت هم با آن هم‌جهت است.`;
-    else if (pull.length === 2) line = `${big}، ولی در کوتاه‌مدت قیمت کمی برعکس برگشته است. برای ${act} بهتر است صبر کنید تا ۵ و ۱۵ دقیقه‌ای هم دوباره ${higher} شوند.`;
+    else if (pull.length === 2) line = `${big}، ولی در کوتاه‌مدت قیمت کمی برعکس برگشته است. برای ${act} بهتر است صبر کنید تا 5 و 15 دقیقه‌ای هم دوباره ${higher} شوند.`;
     else if (pull.length === 1) line = `${big}، ولی ${TF_FA[pull[0]]} فعلاً برعکس برگشته است. برای ${act} بهتر است صبر کنید تا ${TF_FA[pull[0]]} هم دوباره ${higher} شود.`;
     else if (same.length === 1) line = `${big}؛ ${TF_FA[same[0]]} هم ${higher} است و ${TF_FA[same[0] === "M15" ? "M5" : "M15"]} فعلاً جهت مشخصی ندارد.`;
     else line = `${big}، ولی در کوتاه‌مدت قیمت فعلاً جهت مشخصی ندارد.`;
   } else if (overall === FLAT) line = "بازار فعلاً جهت مشخصی ندارد و بیشتر در یک محدوده بالا و پایین می‌رود.";
-  else line = `روند ۴ ساعته ${h4} و ۱ ساعته ${h1} است و با هم نمی‌خوانند؛ پس جهت بزرگ بازار فعلاً روشن نیست.`;
+  else line = `روند 4 ساعته ${h4} و 1 ساعته ${h1} است و با هم نمی‌خوانند؛ پس جهت بزرگ بازار فعلاً روشن نیست.`;
   return { overall, higher, line };
 }
 // Short headline for phone cards: arrow + one word (+ what it means), e.g. «⬇️ جهت کلی: نزولی (رو به پایین)»
 const WORD = { "صعودی": "صعودی", "نزولی": "نزولی", "خنثی": "بدون جهت", "نامشخص": "نامشخص" };
 export function trendHead(t) {
   const sm = trendSummary(t), o = sm.overall;
-  const what = o === UP ? "رو به بالا" : o === DOWN ? "رو به پایین" : o === FLAT ? "بالا و پایین در یک محدوده" : "۴ و ۱ ساعته با هم نمی‌خوانند";
+  const what = o === UP ? "رو به بالا" : o === DOWN ? "رو به پایین" : o === FLAT ? "بالا و پایین در یک محدوده" : "4 و 1 ساعته با هم نمی‌خوانند";
   return `${ARROW[o] || "❔"} جهت کلی: ${WORD[o] || o} (${what})`;
 }
 export function trendMsg(t, { quote = null, dataAt = null, at, stale = false } = {}) {
@@ -230,7 +230,7 @@ export function trendMsg(t, { quote = null, dataAt = null, at, stale = false } =
   if (quote) L.push(`💰 قیمت الان: \`${px(quote.dg)}\``);
   L.push("", `**${trendHead(t)}**`, sm.line, "");
   for (const tf of ["H4", "H1", "M15", "M5"]) L.push(`${ARROW[t[tf] || FLAT]} ${TF_FA[tf]}: ${WORD[t[tf] || FLAT] || t[tf]}`);
-  L.push("", "~~۴ و ۱ ساعته = جهت بزرگ بازار~~", "~~۱۵ و ۵ دقیقه‌ای = حرکت کوتاه‌مدت~~");
+  L.push("", "~~4 و 1 ساعته = جهت بزرگ بازار~~", "~~15 و 5 دقیقه‌ای = حرکت کوتاه‌مدت~~");
   if (stale) L.push("", `~~قیمت زنده در دسترس نبود؛ این روند مربوط به ساعت ${dataAt ? hmOf(dataAt) : "آخرین بررسی"} است~~`);
   else if (dataAt) L.push(`~~آخرین قیمت: ${hmOf(dataAt)}~~`);
   return L.join("\n");
@@ -259,7 +259,7 @@ export function snapAgeMin(snap, nowMs) {
 
 // ---------------- money ----------------
 export const netToman = (dir, entry, exit, u) => Math.round((exit - entry) * dir * RATE[u] - FEE);
-export function tomanFa(v) {   // signed, short: −۲۴۸ هزار / +۱٫۴۸ میلیون (digits become Persian in render)
+export function tomanFa(v) {   // signed, short: −248 هزار / +1٫48 میلیون (digits become Persian in render)
   const a = Math.abs(v), sg = v > 0 ? "+" : v < 0 ? "−" : "";
   if (a >= 1e6) return `${sg}${(a / 1e6).toFixed(2).replace(/0+$/, "").replace(/\.$/, "")} میلیون`;
   return `${sg}${Math.round(a / 1000)} هزار`;
@@ -394,7 +394,7 @@ function candidate(ctx, L, dir) {
   const inside = dir < 0 ? chartP >= lo : chartP <= hi;
   let reject = null;
   if (dir < 0 ? P + SPREAD >= sl : P <= sl) reject = "قیمت از سطح رد شده است";
-  else if (risk + atr5 > MAX_SL_USD) reject = "حد ضرر به‌اضافه‌ی نوسان معمول قیمت بیش از ۹ دلار می‌شود که زیاد است";
+  else if (risk + atr5 > MAX_SL_USD) reject = "حد ضرر به‌اضافه‌ی نوسان معمول قیمت بیش از 9 دلار می‌شود که زیاد است";
   else if (dist > 4 * atr5) reject = "قیمت از سطح مناسب خیلی دور است";
   else if ((t1.tp - mid) * dir <= 0 || room < Math.max(1, 0.5 * Math.abs(sl - mid))) reject = "تا سطح بعدی جای کافی برای سود نیست";
   // D-05 (2026-11-28, same fix as ZARVA Map v2.1): RR is unit-aware. The 14,000 toman fee is
@@ -444,29 +444,29 @@ function moneyLines(c, price, group) {
   if (group) return [];
   const a = netToman(c.dir, c.best, price, 1), b = netToman(c.dir, c.worst, price, 1);
   const a5 = netToman(c.dir, c.best, price, 0.5), b5 = netToman(c.dir, c.worst, price, 0.5);
-  return [`~~   ۱ واحد: ${tomanFa(a)} تا ${tomanFa(b)}~~`, `~~   ½ واحد: ${tomanFa(a5)} تا ${tomanFa(b5)}~~`];
+  return [`~~   1 واحد: ${tomanFa(a)} تا ${tomanFa(b)}~~`, `~~   ½ واحد: ${tomanFa(a5)} تا ${tomanFa(b5)}~~`];
 }
 // Phone layout (owner t246u): one fact per short line; prices Latin (copyable), labels plain.
 function setupBlock(c, i, untilMs, group) {
   const lv = c.level, word = SIDE_FA[c.side], lab = plainLabel(lv);
-  const L = [`**${ICON[c.side]} ${word} ${i} · اعتبار ${c.score} از ۱۰۰${c.score < 40 ? " ⚠" : ""}**`,
+  const L = [`**${ICON[c.side]} ${word} ${i} · اعتبار ${c.score} از 100${c.score < 40 ? " ⚠" : ""}**`,
     `📍 ورود: \`${px(c.lo)}\` تا \`${px(c.hi)}\``,
     c.inside ? `   قیمت همین الان در این بازه است.` : `   وقتی قیمت ${c.dir < 0 ? "بالا" : "پایین"} بیاید و به این بازه برسد.`,
     `🛑 حد ضرر: \`${px(c.sl)}\``, ...moneyLines(c, c.sl, group),
-    `🎯 حد سود ۱: \`${px(c.tp1)}\` ~~(نزدیک‌تر)~~`, ...moneyLines(c, c.tp1, group),
-    `🎯 حد سود ۲: \`${px(c.tp2)}\` ~~(دورتر)~~`, ...moneyLines(c, c.tp2, group),
+    `🎯 حد سود 1: \`${px(c.tp1)}\` ~~(نزدیک‌تر)~~`, ...moneyLines(c, c.tp1, group),
+    `🎯 حد سود 2: \`${px(c.tp2)}\` ~~(دورتر)~~`, ...moneyLines(c, c.tp2, group),
     `⏳ معتبر تا ${hmOf(untilMs)}`,
     `~~اگر پیش از ورود قیمت به \`${px(c.invalid)}\` رسید، این ستاپ را کنار بگذارید.~~`,
     `💡 ${c.reason}.`,
     `~~کنار سطح \`${p1(lv.price)}\`${lab ? ` (${lab})` : ""}~~`];
-  if (c.score < 40) L.push("⚠ اعتبار زیر ۴۰ است؛ پرخطر است.");
+  if (c.score < 40) L.push("⚠ اعتبار زیر 40 است؛ پرخطر است.");
   return L.join("\n");
 }
 const WHY_UNTIL = { time: "", news: " (پیش از خبر)", friday: " (پایان ورود جمعه)", close: " (بسته‌شدن دریاگلد)" };
 export function setupMsg(res, ctx, v, { group = false, snapNote = null } = {}) {
   const head = ["**🎯 ستاپ‌ها**", `~~${hmOf(ctx.nowMs)} به وقت تهران · معتبر تا ${hmOf(v.untilMs)}${WHY_UNTIL[v.why] || ""}~~`,
     `💰 قیمت الان: \`${px(ctx.quote.dg)}\``, trendHead(ctx.trend), "",
-    "~~ستاپ = نقشه‌ی آماده: کجا وارد شوید، حد ضرر و حد سود کجاست. اعتبار ۰ تا ۱۰۰؛ هرچه بیشتر، بهتر.~~"];
+    "~~ستاپ = نقشه‌ی آماده: کجا وارد شوید، حد ضرر و حد سود کجاست. اعتبار 0 تا 100؛ هرچه بیشتر، بهتر.~~"];
   if (snapNote) head.push(`~~${snapNote}~~`);
   const L = [head.join("\n")];
   for (const k of ["SELL", "BUY"]) {
@@ -474,7 +474,7 @@ export function setupMsg(res, ctx, v, { group = false, snapNote = null } = {}) {
     else L.push(`${ICON[k]} ${SIDE_FA[k]}: فعلاً منطقی نیست\n~~چون ${res.why[k]}.~~`);
   }
   if (res.SELL.length || res.BUY.length) {
-    const foot = ["~~حد سود ۱ و ۲ دو انتخاب‌اند؛ دریاگلد بستن بخشی ندارد، پس فقط یکی را بگذارید.~~"];
+    const foot = ["~~حد سود 1 و 2 دو انتخاب‌اند؛ دریاگلد بستن بخشی ندارد، پس فقط یکی را بگذارید.~~"];
     if (!group) foot.push("~~مبلغ‌ها به تومان، بعد از کارمزد؛ عدد اول برای بهترین و دوم برای بدترین نقطه‌ی بازه‌ی ورود.~~");
     L.push(foot.join("\n"));
   }
@@ -484,7 +484,7 @@ export function noSetupMsg(v, nowMs) {
   if (v.closed === "friday") { const h = hoursFa(nowMs); return `**🎯 ستاپ‌ها**\nجمعه از ساعت ${h.friCut} ورود جدید بسته است، پس ستاپی داده نمی‌شود.\n~~دریاگلد ساعت ${h.close} بسته می‌شود؛ معامله‌های باز را تا آن موقع ببندید.~~`; }
   if (v.stale) return `**🎯 ستاپ‌ها**\n~~${hmOf(nowMs)} به وقت تهران~~\n\nتقویم خبری به‌روز نیست و بدون آن ستاپی داده نمی‌شود.`;
   if (v.news) return `**🎯 ستاپ‌ها**\n~~${hmOf(nowMs)} به وقت تهران~~\n\nالان زمان یک خبر مهم آمریکاست و قیمت ممکن است تند و غیرقابل‌پیش‌بینی حرکت کند؛ تا ${hmOf(v.news.endMs)} ستاپی داده نمی‌شود.`;
-  if (v.short) return `**🎯 ستاپ‌ها**\n~~${hmOf(nowMs)} به وقت تهران~~\n\nتا ${hmOf(v.untilMs)}${WHY_UNTIL[v.why] || ""} کمتر از ۱۰ دقیقه مانده و برای ستاپ تازه وقت کافی نیست.`;
+  if (v.short) return `**🎯 ستاپ‌ها**\n~~${hmOf(nowMs)} به وقت تهران~~\n\nتا ${hmOf(v.untilMs)}${WHY_UNTIL[v.why] || ""} کمتر از 10 دقیقه مانده و برای ستاپ تازه وقت کافی نیست.`;
   return null;
 }
 
@@ -523,19 +523,19 @@ export function planEntry(ctx, dir, E) {
   return { dir, entry: E, sl, tp1, tp2, slLevel, wide: Math.abs(sl - E) + atr5 > MAX_SL_USD, tp1Level: (tp1 === t1.tp ? t1.level : null), tp2Level: (tp2 === t2.tp ? t2.level : null) };
 }
 export function entryMsg(p, { quote, nowMs, dirWhy = null }) {
-  const m = (price) => [`~~   ۱ واحد: ${tomanFa(netToman(p.dir, p.entry, price, 1))}~~`, `~~   ½ واحد: ${tomanFa(netToman(p.dir, p.entry, price, 0.5))}~~`];
+  const m = (price) => [`~~   1 واحد: ${tomanFa(netToman(p.dir, p.entry, price, 1))}~~`, `~~   ½ واحد: ${tomanFa(netToman(p.dir, p.entry, price, 0.5))}~~`];
   const word = p.dir > 0 ? "خرید" : "فروش";
   const L = [`**📐 ${word} از \`${px(p.entry)}\`**`, `~~${hmOf(nowMs)} به وقت تهران~~`];
   if (quote) L.push(`💰 قیمت الان: \`${px(quote.dg)}\``);
   if (dirWhy) L.push(`~~جهت را ننوشتید؛ ${word} در نظر گرفته شد، چون ${dirWhy}.~~`);
-  L.push("", `🛑 حد ضرر: \`${px(p.sl)}\``, ...m(p.sl), `🎯 حد سود ۱: \`${px(p.tp1)}\` ~~(نزدیک‌تر)~~`, ...m(p.tp1),
-    `🎯 حد سود ۲: \`${px(p.tp2)}\` ~~(دورتر)~~`, ...m(p.tp2), "");
+  L.push("", `🛑 حد ضرر: \`${px(p.sl)}\``, ...m(p.sl), `🎯 حد سود 1: \`${px(p.tp1)}\` ~~(نزدیک‌تر)~~`, ...m(p.tp1),
+    `🎯 حد سود 2: \`${px(p.tp2)}\` ~~(دورتر)~~`, ...m(p.tp2), "");
   L.push(p.slLevel ? `💡 حد ضرر کمی ${p.dir < 0 ? "بالای" : "زیر"} سطح \`${p1(p.slLevel.price)}\` است تا اگر قیمت فقط به سطح سر زد، معامله بسته نشود.`
     : "💡 نزدیک قیمت ورود سطح مناسبی نبود؛ حد ضرر بر اساس اندازه‌ی معمول حرکت قیمت گذاشته شد.");
-  if (p.tp1Level) L.push(`💡 حد سود ۱ کمی قبل از سطح \`${p1(p.tp1Level.price)}\` است، چون قیمت ممکن است آنجا برگردد.`);
-  if (p.wide) L.push("⚠ فاصله‌ی حد ضرر به‌اضافه‌ی نوسان معمول قیمت بیش از ۹ دلار است؛ این ورود پرخطر است.");
+  if (p.tp1Level) L.push(`💡 حد سود 1 کمی قبل از سطح \`${p1(p.tp1Level.price)}\` است، چون قیمت ممکن است آنجا برگردد.`);
+  if (p.wide) L.push("⚠ فاصله‌ی حد ضرر به‌اضافه‌ی نوسان معمول قیمت بیش از 9 دلار است؛ این ورود پرخطر است.");
   L.push("", "~~مبلغ‌ها به تومان، بعد از کارمزد. دریاگلد بستن بخشی ندارد؛ فقط یکی از دو حد سود را بگذارید.~~");
-  if (quote && Math.abs(p.entry - quote.dg) > 30) L.push("", "⚠ قیمت ورود بیش از ۳۰ دلار با قیمت فعلی فاصله دارد؛ عدد را دوباره بررسی کنید.");
+  if (quote && Math.abs(p.entry - quote.dg) > 30) L.push("", "⚠ قیمت ورود بیش از 30 دلار با قیمت فعلی فاصله دارد؛ عدد را دوباره بررسی کنید.");
   return L.join("\n");
 }
 
@@ -606,9 +606,9 @@ export function volState(m5closed, nowMs) {
 export function volAlert(v, atMs) {
   const a = usd(v.atr), at = `~~${hmOf(atMs)} به وقت تهران~~`;
   if (v.state === "high") return `**🌪 بازار الان خیلی پرنوسان است**\n${at}\n\n` +
-    (v.big ? "در ۵ دقیقه‌ی اخیر قیمت ناگهان خیلی بیشتر از معمول جابه‌جا شد. " : "") +
-    `قیمت الان در هر ۵ دقیقه حدود ${a} دلار بالا و پایین می‌رود که از بیشتر ساعت‌های ۲۴ ساعت گذشته بیشتر است.\n\n👀 اگر معامله می‌کنید، حد ضرر را دورتر و حجم را کمتر بگذارید و عجولانه وارد نشوید.`;
-  if (v.state === "low") return `**😴 بازار الان خیلی آرام است**\n${at}\n\nقیمت در هر ۵ دقیقه فقط حدود ${a} دلار حرکت می‌کند که از بیشتر ساعت‌های ۲۴ ساعت گذشته کمتر است.\n\n👀 حرکت‌ها کوتاه‌اند؛ هدف‌های نزدیک‌تر واقع‌بینانه‌ترند و ممکن است سفارش‌ها دیر پر شوند.`;
+    (v.big ? "در 5 دقیقه‌ی اخیر قیمت ناگهان خیلی بیشتر از معمول جابه‌جا شد. " : "") +
+    `قیمت الان در هر 5 دقیقه حدود ${a} دلار بالا و پایین می‌رود که از بیشتر ساعت‌های 24 ساعت گذشته بیشتر است.\n\n👀 اگر معامله می‌کنید، حد ضرر را دورتر و حجم را کمتر بگذارید و عجولانه وارد نشوید.`;
+  if (v.state === "low") return `**😴 بازار الان خیلی آرام است**\n${at}\n\nقیمت در هر 5 دقیقه فقط حدود ${a} دلار حرکت می‌کند که از بیشتر ساعت‌های 24 ساعت گذشته کمتر است.\n\n👀 حرکت‌ها کوتاه‌اند؛ هدف‌های نزدیک‌تر واقع‌بینانه‌ترند و ممکن است سفارش‌ها دیر پر شوند.`;
   return null;
 }
 const NEWS_FA = [[/non-?farm|nfp/i, "اشتغال غیرکشاورزی آمریکا (NFP)"], [/core cpi/i, "تورم هسته‌ی مصرف‌کننده‌ی آمریکا (Core CPI)"],
