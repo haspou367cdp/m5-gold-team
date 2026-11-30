@@ -3,13 +3,18 @@
 //   GET|POST .../state     GitHub Actions only (OIDC JWT: this repo, main branch)
 //   POST .../admin/setup   GitHub Actions only: store secrets in Vault, set webhook, announce once
 //   GET .../health
+//   GET .../watch          Setup-watch tripwire (owner order 2026-11-30): the exact /setup evaluation
+//                          plus the Confirm port, as a minimal public JSON — NO prices or levels,
+//                          only the decision + Confirm diagnostics. Polled every 5 min by the hook;
+//                          the hook wakes an agent only on a new qualifying setup.
 // /calibrate: owner-entered DaryaGold price + live Dukascopy 1-minute bid/ask -> public.price_observations (service role only).
 // State: one row in public.bot_state (jsonb), optimistic versioning; secrets: Supabase Vault via RPC (service_role).
 import { CAL, CAL_HELP, STATUS_FA, basisStats, basisStatus, parseDuka, pickFeed, sessionOf, statsLines } from "./calib.js";
 import { sessionDate, offsetOf, CHAT_ID, teh, normalize, handle, send, tg, dispatch, verifyOidc, ANNOUNCE, HELP, menuCalls, MENU_VERSION, weekendClosed, alertWindow, closedLine, channelChat, publicReply, MIRROR_CMDS, GROUP_CMDS, GROUP_COOLDOWN_MS, forexOpen, newsOk, faDate } from "./lib.js";
 import * as A from "./assist.js";
+import * as C from "./confirm.js";
 
-export const BUILD = "2026-11-30-assistant-v5.5-newsgate";
+export const BUILD = "2026-11-30-assistant-v5.6-watch";
 const DUKA = (side, ts) => "https://freeserv.dukascopy.com/2.0/index.php?path=chart%2Fjson3&instrument=XAU%2FUSD" +
   `&offer_side=${side}&interval=1MIN&splits=true&stocks=true&limit=30&time_direction=N&timestamp=${ts}&jsonp=_cb`;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -154,6 +159,63 @@ export function makeApp(cfg) {
     if (!rows.length) return 0;
     await rest("setups?on_conflict=id", { method: "POST", body: rows, prefer: "resolution=ignore-duplicates,return=minimal" });
     return rows.length;
+  }
+  // ---------------- setup watch (owner order 2026-11-30): GET /watch ----------------
+  // Tripwire for the 5-minute hook. It runs the EXACT /setup evaluation (validity,
+  // buildSetups, unit-aware RR) plus the Confirm port, and returns NO prices or levels —
+  // only the decision + Confirm diagnostics — so the public endpoint leaks no setup.
+  // Alert bands (Has 2026-11-30): GREEN (>=65) alerts; AMBER (45-64) alerts only with
+  // ZRV credibility >= 70 (TP1 only); RED, CHOP veto, gauge-direction mismatch or no
+  // setup stay silent. The preamble below mirrors onAssist's data plumbing (loadRow,
+  // marketNow, quote, trend, levels, atr5, ctx); the decision itself is shared pure
+  // logic (validity / buildSetups / evaluateConfirm / qualifies), so a change to the
+  // setup rules reaches both. Dedupe is the hook's job (C.watchKey); the Edge is
+  // stateless here — it only reports the current verdict.
+  async function watchEval() {
+    const now = clock(), nowMs = now.getTime();
+    const base = { ok: true, alert: false, reason: null, key: null, band: null, dir: null,
+      credibility: null, confirm: null, tehran: teh(now).full };
+    if (!alertWindow(now)) return { ...base, reason: "outside_window" };
+    const row = await loadRow(), s = normalize(row.state), snap = s.levels || null;
+    const mkt = await marketNow(nowMs);
+    const q = mkt ? A.quoteOf(mkt, A.midOffsetOf(s)) : null;
+    const live = mkt ? A.trendsOf(mkt, "live") : null;
+    const snapTrend = snap && snap.trend ? Object.fromEntries(A.TFS.map((tf) => [tf, (snap.trend[tf] || {}).trend || "خنثی"])) : null;
+    const trend = live || snapTrend;
+    const levels = A.snapLevels(A.rebaseSnap(snap, A.levelOffset(s)));
+    if (!levels.length) return { ...base, reason: "no_levels" };
+    if (!q || !live) return { ...base, reason: "no_feed" };
+    if (q.ageS > 600) return { ...base, reason: "stale_feed" };
+    const m5 = A.withLive(mkt.native.M5, mkt.m1B, A.TF_MS.M5).closed;
+    const m15 = A.withLive(mkt.native.M15, mkt.m1B, A.TF_MS.M15).closed;
+    const atr5 = m5.length > 20 ? A.atrSeries(m5).at(-1) : (Number(snap.atr_m5) || 8);
+    const adrUsed = Number(snap.adr_used_pct);
+    const ctx = { levels, quote: q, atr5, trend, adrUsed: Number.isFinite(adrUsed) ? adrUsed : NaN, nowMs, news: row.news, unit: 1, newsFresh: newsOk(s, now) };
+    const v = A.validity(ctx);
+    if (v.closed) return { ...base, reason: "closed" };
+    if (v.stale) return { ...base, reason: "stale_news" };
+    if (v.news) return { ...base, reason: "in_news" };
+    if (v.short) return { ...base, reason: "short_window" };
+    const res = A.buildSetups(ctx);
+    const picks = [];
+    for (const side of ["SELL", "BUY"]) {
+      const c = res[side][0];
+      if (!c) continue;
+      const confirm = C.evaluateConfirm(m5, m15, c.dir);
+      picks.push({ c, confirm, qd: C.qualifies(c, confirm) });
+    }
+    const confOf = (p) => (p.confirm ? { score: p.confirm.score, chop: p.confirm.chop, adx15: p.confirm.adx15, rsi: p.confirm.rsi } : null);
+    const good = picks.filter((p) => p.qd.alert);
+    if (!good.length) {
+      const first = picks[0];
+      return { ...base, reason: first ? first.qd.reason : "no_setup", band: first ? first.qd.band : null,
+        dir: first ? first.c.side : null, credibility: first ? first.c.score : null, confirm: first ? confOf(first) : null };
+    }
+    good.sort((a, b) => ((b.qd.band === "GREEN" ? 1 : 0) - (a.qd.band === "GREEN" ? 1 : 0)) || b.confirm.score - a.confirm.score || b.c.score - a.c.score);
+    const best = good[0];
+    return { ...base, alert: true, reason: "ok", key: C.watchKey(teh(now).date, best.c.side, best.c.lo, best.c.hi, best.c.sl),
+      band: best.qd.band, dir: best.c.side, credibility: best.c.score, confirm: confOf(best),
+      tp: best.qd.tp, lowCredibility: !!best.qd.lowCredibility };
   }
   async function onAssist(a, { group }) {
     const now = clock(), nowMs = now.getTime(), open = forexOpen(now);
@@ -453,6 +515,7 @@ export function makeApp(cfg) {
         } catch (e) { console.error("signals:", String(e && e.message || e)); if (merged) merged.signals_error = true; }
         return Response.json(merged);
       }
+      if (p.endsWith("/watch")) return Response.json(await watchEval());   // public tripwire, no prices/levels
       if (p.endsWith("/health")) {   // public, read-only: lets a deploy be checked without touching Telegram
         const closed = weekendClosed(clock());
         return Response.json({ ok: true, service: "m5-gold-bot", build: BUILD, tehran: teh().full, market_closed: closed,
