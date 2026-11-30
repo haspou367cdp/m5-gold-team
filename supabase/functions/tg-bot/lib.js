@@ -51,10 +51,12 @@ export function closedLine(d = new Date()) {
 import { parseCalibrate } from "./calib.js";
 import { midOffsetOf, rebaseSnap, levelOffset, trendHead } from "./assist.js";
 // ---------------- formatting (port of bot/bot.py) ----------------
-const FA = "۰۱۲۳۴۵۶۷۸۹";
+// Latin digits everywhere (owner decision 2026-11-30, v5.9): render() no longer converts
+// digits to Persian. faNum now only normalises the thousands separator to ٬ (as toman()
+// does); digits and the decimal point stay Latin. Input parsing (digits()) is untouched,
+// so Persian digits in user input are still accepted.
 export function faNum(t) {
-  t = t.replace(/(?<=\d),(?=\d{3})/g, "٬");
-  return t.replace(/(?<![A-Za-z\d.])\d+(?:\.\d+)?/g, (m) => m.replace(".", "٫").replace(/\d/g, (c) => FA[+c]));
+  return t.replace(/(?<=\d),(?=\d{3})/g, "٬");
 }
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export function render(t) {
@@ -98,7 +100,7 @@ export const HELP = `**🤖 راهنما**
 \`/brief\`  خلاصه‌ی بازار همین الان
 
 **هشدارهای خودکار**
-~~رسیدن به سطح · تغییر روند ۱۵ دقیقه و ۱ ساعت · خبر مهم · نوسان خیلی زیاد یا خیلی کم · بسته‌شدن دریاگلد~~
+~~رسیدن به سطح · تغییر روند 15 دقیقه و 1 ساعت · خبر مهم · نوسان خیلی زیاد یا خیلی کم · بسته‌شدن دریاگلد~~
 
 **تنظیمات**
 \`/status\`  وضعیت بات
@@ -108,7 +110,7 @@ export const HELP = `**🤖 راهنما**
 \`/groupoff\`  قطع موقت ارسال به گروه
 \`/groupon\`  وصل دوباره‌ی ارسال به گروه
 
-~~خلاصه‌ی بازار ساعت‌های ۷، ۱۱:۱۵ و ۱۶:۱۵ · در گروه: /setup، /trend، /levels و /brief~~`;
+~~خلاصه‌ی بازار ساعت‌های 7، 11:15 و 16:15 · در گروه: /setup، /trend، /levels و /brief~~`;
 // Telegram menus (setMyCommands): short, same wording as /help, no examples.
 // Owner's private chat: the full list. Groups (and everyone else): the four read-only commands members may run.
 const MENU = [["setup", "نقشه‌ی ورود: خرید یا فروش، حد ضرر و سود"], ["e", "حد ضرر و سود برای قیمت ورود"], ["trend", "جهت بازار در هر بازه‌ی زمانی"],
@@ -238,7 +240,7 @@ export function levelsMsg(snap, at = new Date()) {
   lines.push(...(below.length ? below.flatMap((r) => row(r, false)) : ["—"]));
   lines.push("", "~~سطح = قیمتی که بازار قبلاً آنجا ایستاده یا برگشته؛ نزدیک سطح‌ها قیمت ممکن است بایستد یا برگردد.~~");
   const atr = Number(snap.atr_m5);
-  if (atr > 0) lines.push(`~~قیمت معمولاً در هر ۵ دقیقه حدود ${String(Math.round(atr * 10) / 10)} دلار بالا و پایین می‌رود.~~`);
+  if (atr > 0) lines.push(`~~قیمت معمولاً در هر 5 دقیقه حدود ${String(Math.round(atr * 10) / 10)} دلار بالا و پایین می‌رود.~~`);
   return lines.join("\n");
 }
 
@@ -268,7 +270,7 @@ export function handle(s, text, now = teh(), at = new Date()) {
       return { reply: `**🎚 اختلاف قیمت دریاگلد**\n~~قیمت دریاگلد = میانه‌ی Dukascopy + ${cur} دلار (برای سطح‌ها، قیمت زنده، ستاپ‌ها و هشدارها)~~\n\nبرای تغییر: \`/offset 0.05\`` };
     const t = digits(a2.join("")).replace(/[−–]/g, "-");
     const v = /^[-+]?\d+(\.\d+)?$/.test(t) ? Math.round(parseFloat(t) * 100) / 100 : NaN;
-    if (!(Math.abs(v) <= 5)) return { reply: "**⚠️ ثبت نشد**\n~~عددی بین منفی ۵ و ۵ دلار بنویسید، مثل:~~ `/offset 0.05`" };
+    if (!(Math.abs(v) <= 5)) return { reply: "**⚠️ ثبت نشد**\n~~عددی بین منفی 5 و 5 دلار بنویسید، مثل:~~ `/offset 0.05`" };
     s.dg_offset = v;
     s.dg_offset_at = now.full;
     s.dg_offset_source = "manual";
