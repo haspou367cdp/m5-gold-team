@@ -6,7 +6,8 @@
 //   GET .../watch          Setup-watch tripwire (owner order 2026-11-30): the exact /setup evaluation
 //                          plus the Confirm port, as a minimal public JSON — NO prices or levels,
 //                          only the decision + Confirm diagnostics. Polled every 5 min by the hook;
-//                          the hook wakes an agent only on a new qualifying setup.
+//                          v5.10: a qualifying setup also makes the Edge send the alert card
+//                          itself (owner + group, deduped in bot_state), so the hook wakes no agent.
 // /calibrate: owner-entered DaryaGold price + live Dukascopy 1-minute bid/ask -> public.price_observations (service role only).
 // State: one row in public.bot_state (jsonb), optimistic versioning; secrets: Supabase Vault via RPC (service_role).
 import { CAL, CAL_HELP, STATUS_FA, basisStats, basisStatus, parseDuka, pickFeed, sessionOf, statsLines } from "./calib.js";
@@ -14,11 +15,47 @@ import { sessionDate, offsetOf, CHAT_ID, teh, normalize, handle, send, tg, dispa
 import * as A from "./assist.js";
 import * as C from "./confirm.js";
 
-export const BUILD = "2026-11-30-assistant-v5.9-latinnum";
+export const BUILD = "2026-11-30-assistant-v5.10-direct";
 const DUKA = (side, ts) => "https://freeserv.dukascopy.com/2.0/index.php?path=chart%2Fjson3&instrument=XAU%2FUSD" +
   `&offer_side=${side}&interval=1MIN&splits=true&stocks=true&limit=30&time_direction=N&timestamp=${ts}&jsonp=_cb`;
 const r2 = (x) => Math.round(x * 100) / 100;
 const sgn = (x) => (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(r2(x));
+// v5.10 alert card (2026-11-30): the canonical signal format (SIGNAL_FORMAT_SPEC.md,
+// research system) adapted for the live bot — TEXT, HTML parse mode via render(),
+// all Latin digits (v5.9), no setupName (the bot has no pattern classification),
+// «اعتبار» instead of a probability (no model exists), timeframe M5, the bot's
+// real /setup expiry (~45 min) for مهلت ورود. R:R is worst-fill gross: BUY fills
+// at the top of the entry range, SELL at the bottom. AMBER shows TP1 only.
+// The reason block is omitted when the candidate's reason is the "no standout
+// factor" fallback. Private and group copies are the same text (no Toman).
+const BAND_FA = { GREEN: "سبز", AMBER: "کهربایی" };
+const REASON_NONE = "نکته‌ی مثبت یا منفی برجسته‌ای ندارد";
+export function alertCard(best, v, now) {
+  const c = best.c, conf = best.confirm, band = best.qd.band;
+  const dirLine = c.side === "BUY" ? "**🟢 BUY | خرید**" : "**🔴 SELL | فروش**";
+  const risk = c.dir === 1 ? c.hi - c.sl : c.sl - c.lo;
+  const fill = c.dir === 1 ? c.hi : c.lo;
+  const rr1 = c.dir === 1 ? (c.tp1 - fill) / risk : (fill - c.tp1) / risk;
+  const rr2 = c.dir === 1 ? (c.tp2 - fill) / risk : (fill - c.tp2) / risk;
+  const rr = (x) => `1:${x.toFixed(2)}`;
+  const n1 = (x) => (Number.isFinite(x) ? x.toFixed(1) : "—");
+  const n0 = (x) => (Number.isFinite(x) ? String(Math.round(x)) : "—");
+  const L = ["XAUUSD / GOLD", "", dirLine, "", "محدوده ورود (Entry)", `**${A.px(c.lo)} – ${A.px(c.hi)}**`, "",
+    `حد ضرر (SL): \`${A.px(c.sl)}\``,
+    `هدف اول (TP1): \`${A.px(c.tp1)}\``];
+  if (band === "GREEN") L.push(`هدف دوم (TP2): \`${A.px(c.tp2)}\``);
+  L.push("", "━━━━━━━━━━━━━━", "",
+    `اعتبار: ${c.score} از 100`,
+    `تایید: ${n1(conf.score)} ${BAND_FA[band] || band} · CHOP ${n1(conf.chop)} · ADX15 ${n0(conf.adx15)} · RSI ${n0(conf.rsi)}`,
+    band === "GREEN" ? `R:R | TP1: ${rr(rr1)} | TP2: ${rr(rr2)}` : `R:R | TP1: ${rr(rr1)}`,
+    "", "تایم‌فریم: M15 و M5 تحلیل | M5 ورود",
+    `مهلت ورود: تا ${A.hmOf(v.untilMs)}`);
+  if (c.reason && c.reason !== REASON_NONE) L.push("", "دلیل ورود:", c.reason);
+  const t = teh(now);
+  L.push("", "━━━━━━━━━━━━━━", "", `${t.date.replace(/-/g, "/")} | ${t.hm} تهران`);
+  return L.join("\n");
+}
+
 export function makeApp(cfg) {
   const { url: SB, key: KEY } = cfg;   // SUPABASE_URL, service-role key
   const clock = cfg.clock || (() => new Date());   // injectable for tests (market hours)
@@ -169,8 +206,10 @@ export function makeApp(cfg) {
   // setup stay silent. The preamble below mirrors onAssist's data plumbing (loadRow,
   // marketNow, quote, trend, levels, atr5, ctx); the decision itself is shared pure
   // logic (validity / buildSetups / evaluateConfirm / qualifies), so a change to the
-  // setup rules reaches both. Dedupe is the hook's job (C.watchKey); the Edge is
-  // stateless here — it only reports the current verdict.
+  // setup rules reaches both. v5.10 (2026-11-30): the Edge is stateful for alerts —
+  // when a setup qualifies it sends the card itself (owner + group) and records
+  // (key, band) in bot_state, so a later /watch poll with the same setup stays
+  // silent. The hook only polls /watch to trigger the send; it wakes no worker.
   async function watchEval() {
     const now = clock(), nowMs = now.getTime();
     const base = { ok: true, alert: false, reason: null, key: null, band: null, dir: null,
@@ -221,9 +260,33 @@ export function makeApp(cfg) {
     }
     good.sort((a, b) => ((b.qd.band === "GREEN" ? 1 : 0) - (a.qd.band === "GREEN" ? 1 : 0)) || b.confirm.score - a.confirm.score || b.c.score - a.c.score);
     const best = good[0];
-    return { ...base, alert: true, reason: "ok", key: C.watchKey(teh(now).date, best.c.side, best.c.lo, best.c.hi, best.c.sl),
+    const key = C.watchKey(teh(now).date, best.c.side, best.c.lo, best.c.hi, best.c.sl);
+    // v5.10 (2026-11-30): direct alert — the Edge itself sends the card to the owner
+    // and the group the moment a setup qualifies (Has: "باید سریع بفرسته"), deduped
+    // on (key, band) in bot_state via mutate (atomic claim, so concurrent /watch
+    // polls cannot double-send). A band change with the same key re-sends; a score
+    // change inside the same band does not. The send is best-effort and never
+    // blocks the tripwire answer below; a failed send is logged, not retried.
+    let sent = false;
+    try {
+      const claim = await mutate(async (st) => {
+        const last = st.last_alert || null;
+        if (last && last.key === key && last.band === best.qd.band) return null;   // already sent
+        st.last_alert = { key, band: best.qd.band, at: teh(now).full };
+        return { channel: channelChat(st) };
+      });
+      if (claim) {
+        const env = await secrets();
+        const text = alertCard(best, v, now);
+        const okOwner = await send(env, text, CHAT_ID);
+        const okGroup = claim.channel ? await send(env, text, claim.channel) : true;
+        sent = okOwner && okGroup;
+        if (!sent) console.error("watch alert: send failed", JSON.stringify({ key, band: best.qd.band, okOwner, okGroup }));
+      }
+    } catch (e) { console.error("watch alert:", String(e && e.message || e)); }
+    return { ...base, alert: true, reason: "ok", key,
       band: best.qd.band, dir: best.c.side, credibility: best.c.score, confirm: confOf(best),
-      tp: best.qd.tp, lowCredibility: !!best.qd.lowCredibility, entryReason: best.c.reason };
+      tp: best.qd.tp, lowCredibility: !!best.qd.lowCredibility, entryReason: best.c.reason, sent };
   }
   async function onAssist(a, { group }) {
     const now = clock(), nowMs = now.getTime(), open = forexOpen(now);
@@ -523,7 +586,7 @@ export function makeApp(cfg) {
         } catch (e) { console.error("signals:", String(e && e.message || e)); if (merged) merged.signals_error = true; }
         return Response.json(merged);
       }
-      if (p.endsWith("/watch")) return Response.json(await watchEval());   // public tripwire, no prices/levels
+      if (p.endsWith("/watch")) return Response.json(await watchEval());   // public tripwire, no prices/levels; v5.10 sends the alert card as a side effect
       if (p.endsWith("/health")) {   // public, read-only: lets a deploy be checked without touching Telegram
         const closed = weekendClosed(clock());
         return Response.json({ ok: true, service: "m5-gold-bot", build: BUILD, tehran: teh().full, market_closed: closed,
