@@ -368,6 +368,12 @@ export function entryLimit(nowMs) {
 export function validity(ctx) {
   const lim = entryLimit(ctx.nowMs);
   if (lim.closed) return { closed: lim.closed };
+  // N-01 (2026-11-30): fail closed when the news calendar is stale. validity() already
+  // refuses inside a news window; without a fresh calendar there is no window to check,
+  // so a stale calendar must refuse too — the same rule as bot.py (NEWS_MAX_AGE_H = 30).
+  // newsFresh === false is set by onAssist from newsOk(); undefined keeps the old
+  // behaviour for callers that do not pass it.
+  if (ctx.newsFresh === false) return { stale: true };
   const inNews = insideNews(ctx.news, ctx.nowMs);
   if (inNews) return { news: inNews };
   let until = ctx.nowMs + SETUP_VALID_MIN * 60000, why = "time";
@@ -476,6 +482,7 @@ export function setupMsg(res, ctx, v, { group = false, snapNote = null } = {}) {
 }
 export function noSetupMsg(v, nowMs) {
   if (v.closed === "friday") { const h = hoursFa(nowMs); return `**🎯 ستاپ‌ها**\nجمعه از ساعت ${h.friCut} ورود جدید بسته است، پس ستاپی داده نمی‌شود.\n~~دریاگلد ساعت ${h.close} بسته می‌شود؛ معامله‌های باز را تا آن موقع ببندید.~~`; }
+  if (v.stale) return `**🎯 ستاپ‌ها**\n~~${hmOf(nowMs)} به وقت تهران~~\n\nتقویم خبری به‌روز نیست و بدون آن ستاپی داده نمی‌شود.`;
   if (v.news) return `**🎯 ستاپ‌ها**\n~~${hmOf(nowMs)} به وقت تهران~~\n\nالان زمان یک خبر مهم آمریکاست و قیمت ممکن است تند و غیرقابل‌پیش‌بینی حرکت کند؛ تا ${hmOf(v.news.endMs)} ستاپی داده نمی‌شود.`;
   if (v.short) return `**🎯 ستاپ‌ها**\n~~${hmOf(nowMs)} به وقت تهران~~\n\nتا ${hmOf(v.untilMs)}${WHY_UNTIL[v.why] || ""} کمتر از ۱۰ دقیقه مانده و برای ستاپ تازه وقت کافی نیست.`;
   return null;
