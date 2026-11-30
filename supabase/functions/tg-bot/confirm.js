@@ -15,6 +15,9 @@
 //   ratios of OHLC), so bid bars are used as-is, without the offset.
 // - A flat/degenerate series guards to neutral values instead of Pine's na.
 export const GREEN_THR = 65, AMBER_THR = 45, CHOP_VETO = 61.8, CHOP_CALM = 50;
+// Watch credibility floors (decided 2026-11-30, main chat, under Has's delegation):
+// GREEN also needs ZRV credibility >= 40 (the bot's own <40 high-risk line), AMBER >= 70.
+export const GREEN_MIN_CRED = 40, AMBER_MIN_CRED = 70;
 export const ADX_TREND = 25, ADX_LEN = 14, RSI_LEN = 14, CHOP_LEN = 14, WT_BAND = 53;
 export const REACT_GATE = 70, WICK_THR = 0.4, DIV_LB = 5;
 export const WT_LEN1 = 10, WT_LEN2 = 21, WT_SIG = 4, RSI_HI = 70, RSI_LO = 30;
@@ -193,18 +196,22 @@ export function evaluateConfirm(m5, m15, dir) {
 // Watch decision for one setup candidate (pure): the ZRV Confirm decision table
 // (ZRV_CONFIRM_GUIDE.md) plus the gauge-direction match rule. candidate.score is the
 // ZRV credibility 0-100. Returns { alert, reason, band, tp } — tp is "TP1+TP2" for
-// green and "TP1 only" for amber.
+// green and "TP1 only" for amber. Credibility floors: GREEN also needs score >= 40
+// (GREEN_MIN_CRED, decided 2026-11-30 — the bot's own <40 high-risk line), AMBER
+// needs score >= 70. A GREEN setup below 40 returns reason "green_low_credibility".
 export function qualifies(candidate, confirm) {
   if (!candidate) return { alert: false, reason: "no_setup", band: null, tp: null };
   if (!confirm) return { alert: false, reason: "confirm_unavailable", band: null, tp: null };
   if (confirm.gaugeDir !== candidate.dir) return { alert: false, reason: "direction_mismatch", band: confirm.band, tp: null };
   if (confirm.veto) return { alert: false, reason: "veto", band: confirm.band, tp: null, chop: confirm.chop };
   if (confirm.band === "RED") return { alert: false, reason: "red", band: "RED", tp: null };
-  if (confirm.band === "AMBER" && candidate.score < 70)
+  if (confirm.band === "AMBER" && candidate.score < AMBER_MIN_CRED)
     return { alert: false, reason: "amber_low_credibility", band: "AMBER", tp: null };
+  if (confirm.band === "GREEN" && candidate.score < GREEN_MIN_CRED)
+    return { alert: false, reason: "green_low_credibility", band: "GREEN", tp: null };
   return { alert: true, reason: "ok", band: confirm.band,
     tp: confirm.band === "AMBER" ? "TP1 only" : "TP1+TP2",
-    lowCredibility: candidate.score < 40 };   // the bot's own <40 high-risk flag, carried into the alert
+    lowCredibility: candidate.score < 40 };   // unreachable on an alert now (GREEN needs >=40, AMBER >=70); kept for the /watch shape
 }
 // Opaque dedupe token for a setup (date | side | entry range | SL): a short hash, no price
 // is exposed in the clear. It only has to be stable for the same setup.
