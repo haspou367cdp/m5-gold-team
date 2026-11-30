@@ -14,7 +14,7 @@ import { sessionDate, offsetOf, CHAT_ID, teh, normalize, handle, send, tg, dispa
 import * as A from "./assist.js";
 import * as C from "./confirm.js";
 
-export const BUILD = "2026-11-30-assistant-v5.6-watch";
+export const BUILD = "2026-11-30-assistant-v5.7-greenfloor";
 const DUKA = (side, ts) => "https://freeserv.dukascopy.com/2.0/index.php?path=chart%2Fjson3&instrument=XAU%2FUSD" +
   `&offer_side=${side}&interval=1MIN&splits=true&stocks=true&limit=30&time_direction=N&timestamp=${ts}&jsonp=_cb`;
 const r2 = (x) => Math.round(x * 100) / 100;
