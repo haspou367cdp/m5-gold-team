@@ -6,10 +6,10 @@
 // /calibrate: owner-entered DaryaGold price + live Dukascopy 1-minute bid/ask -> public.price_observations (service role only).
 // State: one row in public.bot_state (jsonb), optimistic versioning; secrets: Supabase Vault via RPC (service_role).
 import { CAL, CAL_HELP, STATUS_FA, basisStats, basisStatus, parseDuka, pickFeed, sessionOf, statsLines } from "./calib.js";
-import { sessionDate, offsetOf, CHAT_ID, teh, normalize, handle, send, tg, dispatch, verifyOidc, ANNOUNCE, HELP, menuCalls, MENU_VERSION, weekendClosed, alertWindow, closedLine, channelChat, publicReply, MIRROR_CMDS, GROUP_CMDS, GROUP_COOLDOWN_MS, forexOpen } from "./lib.js";
+import { sessionDate, offsetOf, CHAT_ID, teh, normalize, handle, send, tg, dispatch, verifyOidc, ANNOUNCE, HELP, menuCalls, MENU_VERSION, weekendClosed, alertWindow, closedLine, channelChat, publicReply, MIRROR_CMDS, GROUP_CMDS, GROUP_COOLDOWN_MS, forexOpen, newsOk, faDate } from "./lib.js";
 import * as A from "./assist.js";
 
-export const BUILD = "2026-11-28-assistant-v5.4-d05";
+export const BUILD = "2026-11-30-assistant-v5.5-newsgate";
 const DUKA = (side, ts) => "https://freeserv.dukascopy.com/2.0/index.php?path=chart%2Fjson3&instrument=XAU%2FUSD" +
   `&offer_side=${side}&interval=1MIN&splits=true&stocks=true&limit=30&time_direction=N&timestamp=${ts}&jsonp=_cb`;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -177,7 +177,14 @@ export function makeApp(cfg) {
     const levels = A.snapLevels(A.rebaseSnap(snap, A.levelOffset(s)));
     if (!levels.length) return "**⚠️ داده‌ی سطوح در دسترس نیست**\n~~بعد از بررسی خودکار بعدی دوباره بفرستید~~";
     const age = A.snapAgeMin(snap, nowMs);
-    const snapNote = age !== null && age > 30 ? `سطح‌ها مربوط به ساعت ${String(snap.computed_at_tehran).slice(11, 16)} است` : null;
+    // N-02 (2026-11-30): when the snapshot is from another day, name the day too —
+    // "ساعت ۲۳:۱۵" alone is ambiguous on a Monday morning after the weekend.
+    let snapNote = null;
+    if (age !== null && age > 30) {
+      const hm = String(snap.computed_at_tehran).slice(11, 16);
+      const day = String(snap.computed_at_tehran).slice(0, 10);
+      snapNote = `سطح‌ها مربوط به ساعت ${hm}${day !== teh(now).date ? ` ${faDate(new Date(A.tehMs(snap.computed_at_tehran)))}` : ""} است`;
+    }
     const m5 = mkt ? A.withLive(mkt.native.M5, mkt.m1B, A.TF_MS.M5).closed : [];
     const atr5 = m5.length > 20 ? A.atrSeries(m5).at(-1) : (Number(snap.atr_m5) || 8);
     const adrUsed = Number(snap.adr_used_pct);
@@ -190,9 +197,10 @@ export function makeApp(cfg) {
     // /setup
     if (!q || !live) return NO_FEED;
     if (q.ageS > 600) return "**⚠️ داده‌ی قیمت عقب است**\n~~آخرین قیمت مال بیش از ۱۰ دقیقه پیش است، پس ستاپ داده نمی‌شود~~";
-    // D-05 wiring (option A, 2026-11-28): the owner's unit is 1 (chosen 2026-11-25), so RR is
+    // N-01 wiring (2026-11-30): the owner's unit is 1 (chosen 2026-11-25), so RR is
     // computed unit-aware in assist.js with tpu 80000; production behaviour for 1U is unchanged.
-    const ctx = { levels, quote: q, atr5, trend, adrUsed: Number.isFinite(adrUsed) ? adrUsed : NaN, nowMs, news: row.news, unit: 1 };
+    // newsFresh gates /setup on a fresh news calendar (newsOk, 30 h) — see validity().
+    const ctx = { levels, quote: q, atr5, trend, adrUsed: Number.isFinite(adrUsed) ? adrUsed : NaN, nowMs, news: row.news, unit: 1, newsFresh: newsOk(s, now) };
     const v = A.validity(ctx);
     const ns = A.noSetupMsg(v, nowMs);
     if (ns) return ns;
