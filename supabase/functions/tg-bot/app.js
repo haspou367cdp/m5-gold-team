@@ -14,7 +14,7 @@ import { sessionDate, offsetOf, CHAT_ID, teh, normalize, handle, send, tg, dispa
 import * as A from "./assist.js";
 import * as C from "./confirm.js";
 
-export const BUILD = "2026-11-30-assistant-v5.8-alertfields";
+export const BUILD = "2026-11-30-assistant-v5.9-latinnum";
 const DUKA = (side, ts) => "https://freeserv.dukascopy.com/2.0/index.php?path=chart%2Fjson3&instrument=XAU%2FUSD" +
   `&offer_side=${side}&interval=1MIN&splits=true&stocks=true&limit=30&time_direction=N&timestamp=${ts}&jsonp=_cb`;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -248,7 +248,7 @@ export function makeApp(cfg) {
     if (!levels.length) return "**⚠️ داده‌ی سطوح در دسترس نیست**\n~~بعد از بررسی خودکار بعدی دوباره بفرستید~~";
     const age = A.snapAgeMin(snap, nowMs);
     // N-02 (2026-11-30): when the snapshot is from another day, name the day too —
-    // "ساعت ۲۳:۱۵" alone is ambiguous on a Monday morning after the weekend.
+    // "ساعت 23:15" alone is ambiguous on a Monday morning after the weekend.
     let snapNote = null;
     if (age !== null && age > 30) {
       const hm = String(snap.computed_at_tehran).slice(11, 16);
@@ -266,7 +266,7 @@ export function makeApp(cfg) {
     }
     // /setup
     if (!q || !live) return NO_FEED;
-    if (q.ageS > 600) return "**⚠️ داده‌ی قیمت عقب است**\n~~آخرین قیمت مال بیش از ۱۰ دقیقه پیش است، پس ستاپ داده نمی‌شود~~";
+    if (q.ageS > 600) return "**⚠️ داده‌ی قیمت عقب است**\n~~آخرین قیمت مال بیش از 10 دقیقه پیش است، پس ستاپ داده نمی‌شود~~";
     // N-01 wiring (2026-11-30): the owner's unit is 1 (chosen 2026-11-25), so RR is
     // computed unit-aware in assist.js with tpu 80000; production behaviour for 1U is unchanged.
     // newsFresh gates /setup on a fresh news calendar (newsOk, 30 h) — see validity().
