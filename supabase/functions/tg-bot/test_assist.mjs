@@ -95,12 +95,12 @@ check("fractals: 3-bar swing high confirmed only with 3 bars each side", fr.high
 const down = { M5: "نزولی", M15: "نزولی", H1: "نزولی", H4: "نزولی" };
 check("trend summary: aligned", A.trendSummary(down).line === "جهت بزرگ بازار نزولی است (قیمت در ساعت‌های اخیر بیشتر پایین رفته) و حرکت کوتاه‌مدت هم با آن هم‌جهت است." && A.trendSummary(down).overall === "نزولی");
 check("trend summary: lower TFs correcting (t228u wording)", A.trendSummary({ M5: "نزولی", M15: "نزولی", H1: "صعودی", H4: "صعودی" }).line ===
-  "جهت بزرگ بازار صعودی است (قیمت در ساعت‌های اخیر بیشتر بالا رفته)، ولی در کوتاه‌مدت قیمت کمی برعکس برگشته است. برای خرید بهتر است صبر کنید تا ۵ و ۱۵ دقیقه‌ای هم دوباره صعودی شوند.");
-check("trend summary: one TF correcting", A.trendSummary({ M5: "صعودی", M15: "نزولی", H1: "نزولی", H4: "نزولی" }).line.includes("ولی ۵ دقیقه‌ای فعلاً برعکس برگشته است"));
+  "جهت بزرگ بازار صعودی است (قیمت در ساعت‌های اخیر بیشتر بالا رفته)، ولی در کوتاه‌مدت قیمت کمی برعکس برگشته است. برای خرید بهتر است صبر کنید تا 5 و 15 دقیقه‌ای هم دوباره صعودی شوند.");
+check("trend summary: one TF correcting", A.trendSummary({ M5: "صعودی", M15: "نزولی", H1: "نزولی", H4: "نزولی" }).line.includes("ولی 5 دقیقه‌ای فعلاً برعکس برگشته است"));
 check("trend summary: H4≠H1 → نامشخص; both flat → خنثی", A.trendSummary({ M5: "نزولی", M15: "نزولی", H1: "خنثی", H4: "نزولی" }).overall === "نامشخص" &&
   A.trendSummary({ M5: "نزولی", M15: "نزولی", H1: "خنثی", H4: "خنثی" }).overall === "خنثی");
 const tm = A.trendMsg(down, { quote: { dg: 3530.12 }, dataAt: CLOCK.getTime(), at: CLOCK.getTime() });
-check("/trend card: plain summary first, then M5, M15, H1, H4 lines, last-data time, Latin price", ["جهت بزرگ بازار نزولی است", "۵ دقیقه‌ای: نزولی", "۱۵ دقیقه‌ای: نزولی", "۱ ساعته: نزولی", "۴ ساعته: نزولی", "جهت کلی: نزولی", "آخرین قیمت"].every((x) => tm.includes(x)) && tm.includes("`3530.12`"));
+check("/trend card: plain summary first, then M5, M15, H1, H4 lines, last-data time, Latin price", ["جهت بزرگ بازار نزولی است", "5 دقیقه‌ای: نزولی", "15 دقیقه‌ای: نزولی", "1 ساعته: نزولی", "4 ساعته: نزولی", "جهت کلی: نزولی", "آخرین قیمت"].every((x) => tm.includes(x)) && tm.includes("`3530.12`"));
 check("money: fee once per trade, 1U = 80k/$ and 0.5U = 40k/$", A.netToman(-1, 3540, 3530, 1) === 786000 && A.netToman(-1, 3540, 3530, 0.5) === 386000 && A.netToman(1, 3540, 3539, 1) === -94000);
 check("tomanFa: short signed amounts", A.tomanFa(-248400) === "−248 هزار" && A.tomanFa(1480000) === "+1.48 میلیون");
 const onHalf = (x) => Math.abs(x * 2 - Math.round(x * 2)) < 0.05;
@@ -156,12 +156,12 @@ const vv = A.validity(baseCtx());
 const msgO = A.setupMsg(res, baseCtx(), vv), msgG = A.setupMsg(res, baseCtx(), vv, { group: true });
 ALL.push(msgO, msgG);
 check("owner setup card: entry range, SL, TP1, TP2, credibility, expiry, invalidation, best/worst toman for 1U and 0.5U",
-  ["ستاپ = نقشه‌ی آماده", "اعتبار ", "از ۱۰۰", "📍 ورود: `", "حد ضرر: `", "حد سود ۱: `", "حد سود ۲: `", "معتبر تا", "این ستاپ را کنار بگذارید", "۱ واحد", "½ واحد", "بهترین", "دو انتخاب‌اند", "💡 ", "💰 قیمت الان"].every((x) => msgO.includes(x)) &&
+  ["ستاپ = نقشه‌ی آماده", "اعتبار ", "از 100", "📍 ورود: `", "حد ضرر: `", "حد سود 1: `", "حد سود 2: `", "معتبر تا", "این ستاپ را کنار بگذارید", "1 واحد", "½ واحد", "بهترین", "دو انتخاب‌اند", "💡 ", "💰 قیمت الان"].every((x) => msgO.includes(x)) &&
   (msgO.includes("به این بازه برسد") || msgO.includes("همین الان در این بازه")));
-check("group setup card: same prices, no toman/balance", !/تومان|هزار|میلیون|موجودی/.test(msgG) && msgG.includes("از ۱۰۰") && msgG.includes(`\`${A.px(res.SELL[0].sl)}\``));
+check("group setup card: same prices, no toman/balance", !/تومان|هزار|میلیون|موجودی/.test(msgG) && msgG.includes("از 100") && msgG.includes(`\`${A.px(res.SELL[0].sl)}\``));
 const weak = { ...res.BUY[0], score: 31 };
 const msgW = A.setupMsg({ SELL: [], BUY: [weak], why: { SELL: "تا سطح بعدی جا کم است", BUY: null } }, baseCtx(), vv);
-check("score under 40 is flagged ⚠; empty side says clearly why", msgW.includes("31 از ۱۰۰ ⚠") && msgW.includes("فروش: فعلاً منطقی نیست\n~~چون تا سطح بعدی جا کم است.~~"));
+check("score under 40 is flagged ⚠; empty side says clearly why", msgW.includes("31 از 100 ⚠") && msgW.includes("فروش: فعلاً منطقی نیست\n~~چون تا سطح بعدی جا کم است.~~"));
 const r0 = A.buildSetups(baseCtx({ levels: [] }));
 check("no levels → both sides say no sensible setup", !r0.SELL.length && !r0.BUY.length && r0.why.SELL && r0.why.BUY);
 // /e
@@ -169,7 +169,7 @@ const pe = A.planEntry({ levels: lv, atr5: 4 }, -1, 3535.5);
 check("/e sell inside a resistance zone: SL behind that zone, TP1 before the next support", pe.sl > 3537.7 && pe.sl - 3535.5 <= 9 && pe.tp1 < 3530 && pe.tp2 < pe.tp1 && pe.slLevel && pe.tp1Level);
 const em = A.entryMsg(pe, { quote: { dg: 3530 }, nowMs: ms("2026-11-18T15:00:00Z"), dirWhy: "روند کلی نزولی" });
 ALL.push(em);
-check("/e card: SL/TP1/TP2 with 1U and 0.5U net toman; alternatives note", ["حد ضرر: `", "حد سود ۱: `", "حد سود ۲: `", "۱ واحد", "½ واحد", "فقط یکی از دو حد سود"].every((x) => em.includes(x)) &&
+check("/e card: SL/TP1/TP2 with 1U and 0.5U net toman; alternatives note", ["حد ضرر: `", "حد سود 1: `", "حد سود 2: `", "1 واحد", "½ واحد", "فقط یکی از دو حد سود"].every((x) => em.includes(x)) &&
   em.includes(A.tomanFa(A.netToman(-1, 3535.5, pe.sl, 1))));
 const pf = A.planEntry({ levels: [], atr5: 4 }, 1, 3530);
 check("/e without a level nearby: volatility SL, still ≥ $1", pf.sl < 3529 && pf.tp1 > 3530 && !pf.slLevel);
@@ -185,7 +185,7 @@ const lx = A.levelAlerts(lv, [[t0 - 120000, 3533, 3535.6, 3532.9, 3535.4], [t0 -
 check("level crossed: says it broke through and where price is now", lx.length === 1 && lx[0].text.includes("از سطح مقاومت `3536.2` رد شد") && lx[0].text.includes("بالای سطح"));
 check("level touch not repeated the same day", A.levelAlerts(lv, [[t0 - 60000, 3533, 3535.0, 3532.9, 3534.9]], { day: "2026-11-18", sent: { [la[0].key]: 1 } }).length === 0);
 const ta = A.trendAlerts({ M15: "خنثی", H1: "نزولی" }, { M15: "نزولی", H1: "نزولی" }, A.trendSummary(down), t0);
-check("trend change alert only for the TF that changed; none on first run", ta.length === 1 && ta[0].includes("روند ۱۵ دقیقه‌ای عوض شد: از خنثی به نزولی") && ta[0].includes("حالا رو به پایین می‌رود") &&
+check("trend change alert only for the TF that changed; none on first run", ta.length === 1 && ta[0].includes("روند 15 دقیقه‌ای عوض شد: از خنثی به نزولی") && ta[0].includes("حالا رو به پایین می‌رود") &&
   A.trendAlerts(undefined, { M15: "نزولی", H1: "نزولی" }, A.trendSummary(down), t0).length === 0);
 const nw = { windows: [{ start: "2026-11-18T18:40", end: "2026-11-18T19:15", tier: "A", label: "US Core CPI m/m", event_time_tehran: "2026-11-18T18:40" },
   { start: "2026-11-18T18:40", end: "2026-11-18T19:15", tier: "A", label: "US CPI y/y", event_time_tehran: "2026-11-18T18:40" },
@@ -216,8 +216,8 @@ check("tracking: target reached before the range → missed", A.resolveSetup(row
 CLOCK = U("2026-11-18T15:00:00Z");
 let out = await owner("/trend");
 ALL.push(...out.map((x) => x.text));
-check("owner /trend: live trend card, private, Persian digits outside code, Latin price in code", out.length === 1 && String(out[0].chat_id) === OWNER &&
-  plain(out[0].text).includes("جهت بزرگ بازار") && /<code>\d{4}\.\d{2}<\/code>/.test(out[0].text) && out[0].text.includes("۱۵ دقیقه"));
+check("owner /trend: live trend card, private, Latin digits outside code, Latin price in code", out.length === 1 && String(out[0].chat_id) === OWNER &&
+  plain(out[0].text).includes("جهت بزرگ بازار") && /<code>\d{4}\.\d{2}<\/code>/.test(out[0].text) && out[0].text.includes("15 دقیقه"));
 out = await owner("/setup");
 ALL.push(...out.map((x) => x.text));
 check("owner /setup: setup card in private chat and every shown setup logged silently (origin owner)", out.length === 1 && String(out[0].chat_id) === OWNER &&
@@ -225,8 +225,8 @@ check("owner /setup: setup card in private chat and every shown setup logged sil
 check("setup ids match the table check (^U-\\d{14}-[og][BS]\\d-[a-z0-9]{1,6}$)", SETUPS.every((x) => /^U-\d{14}-[og][BS]\d-[a-z0-9]{1,6}$/.test(x.id)));
 { DB.row.state.levels.computed_at_tehran = "2026-11-16 23:15:00";   // N-02: two days old — a Monday snapshot
   out = await owner("/setup");
-  check("old snapshot from another day: the note names the day, not only the hour", out.length === 1 && out[0].text.includes("سطح‌ها مربوط به ساعت ۲۳:۱۵") &&
-    out[0].text.includes("دوشنبه ۲۵ آبان"));   // 2026-11-16 = دوشنبه ۲۵ آبان (rendered Persian digits)
+  check("old snapshot from another day: the note names the day, not only the hour", out.length === 1 && out[0].text.includes("سطح‌ها مربوط به ساعت 23:15") &&
+    out[0].text.includes("دوشنبه 25 آبان"));   // 2026-11-16 = دوشنبه 25 آبان (rendered Latin digits)
   DB.row.state.levels.computed_at_tehran = "2026-11-18 18:25:00"; }
 check("owner /setup is not mirrored to the group", out.every((x) => String(x.chat_id) !== GID));
 const nLog = SETUPS.length;
@@ -273,7 +273,7 @@ FEED_DOWN = true; CLOCK = U("2026-11-18T15:04:00Z");
 out = await owner("/setup");
 check("feed down: /setup refuses without a live price", out.length === 1 && out[0].text.includes("قیمت زنده در دسترس نیست"));
 out = await owner("/trend");
-check("feed down: /trend falls back to the stored snapshot and says so", out.length === 1 && plain(out[0].text).includes("قیمت زنده در دسترس نبود") && plain(out[0].text).includes("۱۸:۲۵"));
+check("feed down: /trend falls back to the stored snapshot and says so", out.length === 1 && plain(out[0].text).includes("قیمت زنده در دسترس نبود") && plain(out[0].text).includes("18:25"));
 CLOCK = U("2026-11-18T15:06:00Z");
 out = await group("/setup");
 check("feed down: nothing posted to the group", out.length === 0);
@@ -298,7 +298,7 @@ out = await owner("/trend");
 check("Monday 03:00 /trend: no closed line", out.length === 1 && out[0].text.includes("روند طلا") && !out[0].text.includes("بازار بسته است"));
 CLOCK = U("2026-11-22T21:30:00Z");
 out = await owner("/setup");
-check("Monday 01:00 /setup: closed line, reopen ۰۱:۳۰", out.length === 1 && out[0].text.includes("بازار بسته است") && out[0].text.includes("۰۱:۳۰"));
+check("Monday 01:00 /setup: closed line, reopen 01:30", out.length === 1 && out[0].text.includes("بازار بسته است") && out[0].text.includes("01:30"));
 CLOCK = U("2026-11-21T10:00:00Z");
 // offset live
 out = await owner("/offset live 0.05");
@@ -332,7 +332,7 @@ check("tick: same level not alerted again that day", tk.out.filter((x) => x.text
 DB.row.state.assist.trend = { M15: "صعودی", H1: "نزولی" };
 CLOCK = U("2026-11-18T15:26:00Z");
 tk = await tick();
-check("tick: M15 change alert once", tk.out.filter((x) => x.text.includes("روند ۱۵ دقیقه‌ای عوض شد")).length === 1);
+check("tick: M15 change alert once", tk.out.filter((x) => x.text.includes("روند 15 دقیقه‌ای عوض شد")).length === 1);
 CLOCK = U("2026-11-18T15:28:00Z");
 tk = await tick();
 check("tick: no repeat while the trend is unchanged", tk.out.filter((x) => x.text.includes("تغییر روند")).length === 0);
