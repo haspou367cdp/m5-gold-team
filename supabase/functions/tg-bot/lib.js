@@ -152,7 +152,7 @@ export function normalize(s, now = teh()) {
   for (const k of Object.keys(s.presession_sent)) if (k < now.date) delete s.presession_sent[k];
   return s;
 }
-function newsOk(s, now = new Date()) {
+export function newsOk(s, now = new Date()) {   // N-01 (2026-11-30): now also used by app.js /setup
   if (!s.news_fetched_at) return false;
   const t = Date.parse(s.news_fetched_at.replace(" ", "T") + ":00+03:30");
   return (now - t) / 3.6e6 < 30;
