@@ -109,7 +109,7 @@ async function tgSend(text, chat = 45639251, hdr = DB.vault.tg_webhook_secret) {
 const st = () => DB.row.state;
 
 // formatting parity with bot.py
-check("render: bold/italic/code, Persian digits, Latin code, RLM", render("**a 1.5**\n`3884.2` 2,085,600") === "\u200f<b>a ۱٫۵</b>\n\u200f<code>3884.2</code> ۲٬۰۸۵٬۶۰۰");
+check("render: bold/italic/code, Latin digits, Latin code, RLM", render("**a 1.5**\n`3884.2` 2,085,600") === "\u200f<b>a 1.5</b>\n\u200f<code>3884.2</code> 2٬085٬600");
 check("render: command in code isolated with LRM", render("`/loss 150000`  ثبت ضرر") === "\u200f\u200e<code>/loss 150000</code>\u200e  ثبت ضرر");
 check("render escapes HTML", render("<x> & y").includes("&lt;x&gt; &amp;"));
 check("toman / tomanShort", toman(2085600) === "2٬085٬600" && tomanShort(2085600) === "2.09 میلیون" && tomanShort(417120) === "417 هزار");
@@ -147,9 +147,9 @@ check("wrong secret_token -> 403", (await tgSend("/help", 45639251, "nope")).sta
 const v0 = DB.row.version;
 check("other chat ignored", (await tgSend("/balance 1", 999)).out.length === 0 && DB.row.version === v0);
 let r = await tgSend("/help"); check("/help instant card", r.out.length === 1 && r.out[0].includes("راهنما") && r.out[0].startsWith("\u200f") &&
-  r.out[0].includes("\u200f\u200e<code>/e sell 3531.80</code>\u200e  حد ضرر و سود برای قیمت ورود") && r.out[0].includes("۱۱:۱۵ و ۱۶:۱۵") &&
-  !/زیان|۱۱:۳۰/.test(r.out[0]) && r.out[0].split("\n").every((l) => !l.trim() || l.startsWith("\u200f")));
-r = await tgSend("/balance ۲٬۰۸۵٬۶۰۰"); check("/balance Persian digits", st().equity_toman === 2085600 && r.out[0].includes("۲٬۰۸۵٬۶۰۰"));
+  r.out[0].includes("\u200f\u200e<code>/e sell 3531.80</code>\u200e  حد ضرر و سود برای قیمت ورود") && r.out[0].includes("11:15 و 16:15") &&
+  !/زیان|11:30/.test(r.out[0]) && r.out[0].split("\n").every((l) => !l.trim() || l.startsWith("\u200f")));
+r = await tgSend("/balance ۲٬۰۸۵٬۶۰۰"); check("/balance Persian digits", st().equity_toman === 2085600 && r.out[0].includes("2٬085٬600"));
 for (const bad of ["/balance", "/balance -5", "/balance nan"]) {
   const before = st().equity_toman;
   r = await tgSend(bad); check(`invalid '${bad}' rejected`, r.out[0].includes("ثبت نشد") && st().equity_toman === before);
@@ -220,13 +220,13 @@ check("alertWindow: alerts/briefs only 07:00-00:30 while open (Mon 03:00 open bu
     hm(A2.entryLimit(Date.parse("2026-07-17T18:50:00Z")).untilMs) === "22:30" && A2.entryLimit(Date.parse("2026-07-17T19:10:00Z")).closed === "friday" &&
     hm(A2.entryLimit(Date.parse("2026-07-15T12:00:00Z")).untilMs) === "23:30");
   check("summer alerts: Monday 03:00 quiet (open since 00:30), 07:00 on, 23:15 on", !alertWindow(U("2026-07-12T23:30:00Z")) && alertWindow(U("2026-07-13T03:30:00Z")) && alertWindow(U("2026-07-13T19:45:00Z")));
-  check("summer closed line names the 00:30 reopen", closedLine(U("2026-07-18T08:00:00Z")) === "🔒 بازار بسته است؛ بازگشایی دوشنبه ۰۰:۳۰");
+  check("summer closed line names the 00:30 reopen", closedLine(U("2026-07-18T08:00:00Z")) === "🔒 بازار بسته است؛ بازگشایی دوشنبه 00:30");
   check("trading day key: summer Monday 00:30 Tehran = Monday; winter Tuesday 00:45 (break) = Monday",
     sessionDate({ date: "2026-07-13", hm: "00:30" }) === "2026-07-13" && sessionDate({ date: "2026-11-17", hm: "00:45" }) === "2026-11-16"); }
 check("weekendClosed = any closure (weekend and the 00:30-01:30 break)", weekendClosed(U("2026-11-14T08:00:00Z")) && weekendClosed(U("2026-11-11T21:15:00Z")) &&
   !weekendClosed(U("2026-11-11T22:15:00Z")) && !weekendClosed(U("2026-11-11T10:30:00Z")) && !weekendClosed(U("2026-11-13T20:15:00Z")));
-check("closed line: reopen Monday ۰۱:۳۰ / Thursday ۰۱:۳۰ in the break, Persian digits", closedLine(U("2026-11-14T08:00:00Z")) === "🔒 بازار بسته است؛ بازگشایی دوشنبه ۰۱:۳۰" &&
-  closedLine(U("2026-11-11T21:15:00Z")).endsWith("پنجشنبه ۰۱:۳۰") && !/\d/.test(closedLine(U("2026-11-14T08:00:00Z"))));
+check("closed line: reopen Monday 01:30 / Thursday 01:30 in the break, Latin digits", closedLine(U("2026-11-14T08:00:00Z")) === "🔒 بازار بسته است؛ بازگشایی دوشنبه 01:30" &&
+  closedLine(U("2026-11-11T21:15:00Z")).endsWith("پنجشنبه 01:30") && /\d/.test(closedLine(U("2026-11-14T08:00:00Z"))));
 check("trading day: 00:15 Tehran belongs to the previous day; 01:30 starts a new one",
   sessionDate({ date: "2026-11-13", hm: "00:15" }) === "2026-11-12" && sessionDate({ date: "2026-11-13", hm: "01:29" }) === "2026-11-12" &&
   sessionDate({ date: "2026-11-13", hm: "01:30" }) === "2026-11-13" && sessionDate({ date: "2026-11-13", hm: "07:00" }) === "2026-11-13");
@@ -235,7 +235,7 @@ check("trading day: 00:15 Tehran belongs to the previous day; 01:30 starts a new
   check("daily stop kept until the 00:30 close and reset by the next session", s0.day.losses === 3 && s1.day.losses === 0 && s1.day.date === "2026-11-13"); }
 CLOCK = U("2026-11-14T08:00:00Z"); DISPATCHED.length = 0; const pend0 = st().pending_cmds.length;
 r = await tgSend("/brief"); check("Saturday /brief: one closed line, no dispatch, nothing queued", r.out.length === 1 && r.out[0].includes("بازار بسته است") &&
-  r.out[0].includes("دوشنبه ۰۱:۳۰") && r.out[0].split("\n").length === 1 && DISPATCHED.length === 0 && st().pending_cmds.length === pend0);
+  r.out[0].includes("دوشنبه 01:30") && r.out[0].split("\n").length === 1 && DISPATCHED.length === 0 && st().pending_cmds.length === pend0);
 r = await tgSend("/brief"); check("Saturday /brief: same closed line, no dispatch", r.out.length === 1 && r.out[0].includes("بازار بسته است") && DISPATCHED.length === 0);
 r = await tgSend("/levels"); check("Saturday /levels with no snapshot: same closed line, no dispatch", r.out.length === 1 && r.out[0].includes("بازار بسته است") && DISPATCHED.length === 0 && (st().pending_cmds || []).every((x) => x.cmd !== "/levels"));
 const LVBLOCK = "طلا  `3900.3`\nH4 نزولی  ·  H1 خنثی  ·  روند نامشخص\n\nبالا\n▸ `3910.3`  (+10.0)  مهم\n  سقف دیروز + سوئینگ H4  ·  2 تماس M15\n  پهنه  `3909.9`–`3910.7`";
@@ -262,12 +262,12 @@ DB.row.state.pending_cmds = [];
 check("levelsFresh helper", levelsFresh({ computed_at_tehran: "2026-11-11 13:50:00" }, CLOCK) && !levelsFresh({ computed_at_tehran: "2026-11-11 13:00:00" }, CLOCK));
 check("faDate Jalali matches Python (11 Nov 2026 = 20 Aban)", faDate(CLOCK).includes("آبان"));
 CLOCK = U("2026-11-14T08:00:00Z"); SENT.length = 0; let h = await (await app(new Request(FN + "/health"))).json();
-check("/health on Saturday: market_closed + closed line, no Telegram call", h.ok && h.market_closed === true && h.closed_line.includes("دوشنبه ۰۱:۳۰") && h.build && SENT.length === 0);
+check("/health on Saturday: market_closed + closed line, no Telegram call", h.ok && h.market_closed === true && h.closed_line.includes("دوشنبه 01:30") && h.build && SENT.length === 0);
 CLOCK = U("2026-11-11T10:30:00Z"); h = await (await app(new Request(FN + "/health"))).json();
 check("/health on a weekday: market open", h.market_closed === false && !h.closed_line);
 // ---- /offset (owner chat only)
-r = await tgSend("/offset"); check("/offset shows the single basis: mid + default 0.02", r.out[0].includes("۰٫۰۲") && r.out[0].includes("میانه") && r.out[0].includes("<code>/offset 0.05</code>"));
-r = await tgSend("/offset ۰٫۴"); check("/offset ۰٫۴ (Persian digits) sets 0.4", st().dg_offset === 0.4 && r.out[0].includes("ثبت شد") && r.out[0].includes("۰٫۴"));
+r = await tgSend("/offset"); check("/offset shows the single basis: mid + default 0.02", r.out[0].includes("0.02") && r.out[0].includes("میانه") && r.out[0].includes("<code>/offset 0.05</code>"));
+r = await tgSend("/offset ۰٫۴"); check("/offset ۰٫۴ (Persian digits) sets 0.4", st().dg_offset === 0.4 && r.out[0].includes("ثبت شد") && r.out[0].includes("0.4"));
 for (const bad of ["/offset abc", "/offset 9", "/offset 0.4 0.5x"]) { r = await tgSend(bad); check(`/offset rejects '${bad}'`, st().dg_offset === 0.4 && r.out[0].includes("ثبت نشد")); }
 r = await tgSend("/offset -0.2"); check("/offset accepts a negative offset", st().dg_offset === -0.2);
 await tgSend("/offset 0.4");
