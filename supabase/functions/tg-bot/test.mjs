@@ -477,10 +477,19 @@ watchFixture(BOUNCE);
   check("/watch GREEN setup -> alert, BUY, key is an 8-hex dedupe token, confirm green, TP1+TP2",
     w.alert === true && w.band === "GREEN" && w.dir === "BUY" && /^[0-9a-f]{8}$/.test(w.key || "") &&
     w.confirm && w.confirm.score >= 65 && w.confirm.chop < 61.8 && w.tp === "TP1+TP2" && Number.isFinite(w.credibility));
+  // v5.8 alert fields: per-timeframe trend (H4/H1/M15/M5 from the /trend logic) + the
+  // candidate's one-sentence credibility explanation as entryReason. No setupName:
+  // the bot has no pattern classification (no sweep/MSS/FVG), so none is emitted.
+  check("/watch GREEN setup carries trend H4/H1/M15/M5 and a non-empty entryReason",
+    w.trend && ["H4", "H1", "M15", "M5"].every((tf) => ["صعودی", "نزولی", "خنثی", "نامشخص"].includes(w.trend[tf])) &&
+    typeof w.entryReason === "string" && w.entryReason.length > 0 && !("setupName" in w));
   check("/watch is read-only: no Telegram send, no state write", SENT.length === 0 && DB.row.version === vBefore); }
 watchFixture(CHOPPY);
 w = await watch();
 console.log("  watch CHOPPY fixture:", JSON.stringify(w));
 check("/watch choppy bars (CHOP veto) -> silent, reason veto", w.alert === false && w.reason === "veto" && w.confirm && w.confirm.chop > 61.8);
+check("/watch silent answer also carries trend + entryReason (observability)",
+  w.trend && ["H4", "H1", "M15", "M5"].every((tf) => ["صعودی", "نزولی", "خنثی", "نامشخص"].includes(w.trend[tf])) &&
+  typeof w.entryReason === "string" && w.entryReason.length > 0);
 
 console.log(`\n${fails} failed`); process.exit(fails ? 1 : 0);
