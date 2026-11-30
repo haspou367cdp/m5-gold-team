@@ -440,5 +440,47 @@ OBS_FAIL = true; r = await tgSend("/calibrate 3569.85"); OBS_FAIL = false;
 check("database failure -> short error to the owner only", r.out.length === 1 && r.chats[0] === "45639251" && r.out[0].includes("ثبت نشد"));
 await tgSend("/offset 0.5");
 check("/offset marks a manual offset", st().dg_offset === 0.5 && st().dg_offset_source === "manual");
+// ---- setup watch: GET /watch (owner order 2026-11-30) — tripwire, no prices/levels
+const watch = async () => (await app(new Request(FN + "/watch"))).json();
+// bars: 120 x 5-min, last bar 2026-11-30T03:55:00Z (Monday 07:25 Tehran). Decline then a
+// 2-bar bounce with long lower wicks — the same shape as test_confirm's GREEN fixture.
+const WB = (f) => Array.from({ length: 120 }, (_, i) => { const [o, h, l, c] = f(i); return [Date.parse("2026-11-29T18:00:00Z") + i * 300000, o, h, l, c]; });
+const BOUNCE = WB((i) => {
+  if (i < 118) { const c = 3696 - 0.3 * i; return [c + 0.4, c + 0.5, c - 0.5, c]; }
+  if (i === 118) return [3660.6, 3661.2, 3659.0, 3660.8];
+  return [3660.8, 3662.6, 3660.2, 3662.2];
+});
+const CHOPPY = WB((i) => { const c = 3662 + (i % 2 ? 1 : -1); return [c, c + 1, c - 1, c]; });
+const WLEVELS = { computed_at_tehran: "2026-11-30 07:00:00", offset: 0.195, zone_half: 0.5, atr_m5: 1.3, adr_used_pct: 50,
+  short: { above: [], below: [{ price_dg: 3660, zone_dg: [3659.5, 3660.5], label_fa: "کف صبح", kinds: ["H1 swing low"], strength: "strong", touches_m15_3d: 2, side: "support", distance_atr: 1 }] } };
+const watchFixture = (bars) => {
+  DUKA.B = bars; DUKA.A = bars.map((b) => [b[0], b[1] + 0.35, b[2] + 0.35, b[3] + 0.35, b[4] + 0.35]);
+  DB.row.state.levels = structuredClone(WLEVELS);
+  DB.row.state.news_fetched_at = "2026-11-30 07:00"; DB.row.news = { windows: [] };
+  DB.row.state.dg_offset = null; DB.row.state.dg_offset_source = null;
+};
+CLOCK = U("2026-11-29T23:30:00Z");   // Monday 03:00 Tehran: market open but the quiet part
+let w = await watch();
+check("/watch outside the alert window (Mon 03:00) -> silent, reason outside_window", w.alert === false && w.reason === "outside_window" && w.key === null);
+CLOCK = U("2026-11-30T04:00:00Z");   // Monday 07:30 Tehran, inside the window
+watchFixture(BOUNCE);
+DB.row.state.news_fetched_at = "2026-11-28 07:00";   // ~48 h old
+w = await watch();
+check("/watch with a stale news calendar -> silent, reason stale_news (N-01 gate)", w.alert === false && w.reason === "stale_news");
+watchFixture(BOUNCE);
+DB.row.state.levels = null;
+w = await watch();
+check("/watch with no levels snapshot -> silent, reason no_levels", w.alert === false && w.reason === "no_levels");
+watchFixture(BOUNCE);
+{ const vBefore = DB.row.version; SENT.length = 0; w = await watch();
+  console.log("  watch GREEN fixture:", JSON.stringify(w));
+  check("/watch GREEN setup -> alert, BUY, key is an 8-hex dedupe token, confirm green, TP1+TP2",
+    w.alert === true && w.band === "GREEN" && w.dir === "BUY" && /^[0-9a-f]{8}$/.test(w.key || "") &&
+    w.confirm && w.confirm.score >= 65 && w.confirm.chop < 61.8 && w.tp === "TP1+TP2" && Number.isFinite(w.credibility));
+  check("/watch is read-only: no Telegram send, no state write", SENT.length === 0 && DB.row.version === vBefore); }
+watchFixture(CHOPPY);
+w = await watch();
+console.log("  watch CHOPPY fixture:", JSON.stringify(w));
+check("/watch choppy bars (CHOP veto) -> silent, reason veto", w.alert === false && w.reason === "veto" && w.confirm && w.confirm.chop > 61.8);
 
 console.log(`\n${fails} failed`); process.exit(fails ? 1 : 0);
