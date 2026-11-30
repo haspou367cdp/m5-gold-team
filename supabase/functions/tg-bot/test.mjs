@@ -1,6 +1,6 @@
 // Offline tests for the Edge Function (node >= 20): Telegram, GitHub, Supabase REST/RPC and JWKS are mocked.
 // usage: node supabase/functions/tg-bot/test.mjs   (nothing is sent anywhere)
-import { makeApp } from "./app.js";
+import { makeApp, alertCard } from "./app.js";
 import { CAL, basisStats, basisStatus, parseCalibrate, parseDuka, pickFeed, sessionOf, statsLines } from "./calib.js";
 import { sessionDate, HELP, render, parseAmount, normalize, teh, verifyOidc, toman, tomanShort, forexOpen, alertWindow, weekendClosed, closedLine, levelsMsg, levelsFresh, faDate, channelChat, publicReply, groupEnabled } from "./lib.js";
 let fails = 0;
@@ -451,6 +451,16 @@ const BOUNCE = WB((i) => {
   return [3660.8, 3662.6, 3660.2, 3662.2];
 });
 const CHOPPY = WB((i) => { const c = 3662 + (i % 2 ? 1 : -1); return [c, c + 1, c - 1, c]; });
+// AMBER fixture: shallower decline + moderate bounce -> Confirm AMBER (45-64), gauge BUY.
+const AMBER_BARS = WB((i) => {
+  if (i < 118) { const c = 3680 - 0.15 * i; return [c + 0.4, c + 0.5, c - 0.5, c]; }
+  if (i === 118) return [3662.6, 3663.2, 3661.0, 3662.8];
+  return [3662.8, 3664.6, 3662.2, 3664.2];
+});
+// AMBER levels: the support sits just under the current price, so the BUY entry range
+// contains the price (fill factor 1) and credibility clears the AMBER floor of 70.
+const AMBER_LEVELS = { computed_at_tehran: "2026-11-30 07:00:00", offset: 0.195, zone_half: 0.5, atr_m5: 1.3, adr_used_pct: 50,
+  short: { above: [], below: [{ price_dg: 3664, zone_dg: [3663.5, 3664.5], label_fa: "کف صبح", kinds: ["H1 swing low"], strength: "strong", touches_m15_3d: 2, side: "support", distance_atr: 1 }] } };
 const WLEVELS = { computed_at_tehran: "2026-11-30 07:00:00", offset: 0.195, zone_half: 0.5, atr_m5: 1.3, adr_used_pct: 50,
   short: { above: [], below: [{ price_dg: 3660, zone_dg: [3659.5, 3660.5], label_fa: "کف صبح", kinds: ["H1 swing low"], strength: "strong", touches_m15_3d: 2, side: "support", distance_atr: 1 }] } };
 const watchFixture = (bars) => {
@@ -483,7 +493,25 @@ watchFixture(BOUNCE);
   check("/watch GREEN setup carries trend H4/H1/M15/M5 and a non-empty entryReason",
     w.trend && ["H4", "H1", "M15", "M5"].every((tf) => ["صعودی", "نزولی", "خنثی", "نامشخص"].includes(w.trend[tf])) &&
     typeof w.entryReason === "string" && w.entryReason.length > 0 && !("setupName" in w));
-  check("/watch is read-only: no Telegram send, no state write", SENT.length === 0 && DB.row.version === vBefore); }
+  // v5.10 direct alert: the first /watch sends the card to the owner + the group and
+  // records (key, band) in bot_state; the card follows SIGNAL_FORMAT_SPEC.md.
+  check("/watch GREEN setup sends the alert card to owner + group and records it in state (v5.10)",
+    w.sent === true && SENT.length === 2 && SENT[0].chat_id === "45639251" && SENT[1].chat_id === GID &&
+    DB.row.version === vBefore + 1 && DB.row.state.last_alert && DB.row.state.last_alert.key === w.key && DB.row.state.last_alert.band === "GREEN");
+  const card = SENT[0].text;
+  check("/watch GREEN card follows the spec format (header, direction, entry, SL/TP1/TP2, اعتبار, تایید, R:R, timeframe, مهلت, footer)",
+    card.includes("XAUUSD / GOLD") && card.includes("BUY | خرید") && card.includes("محدوده ورود (Entry)") &&
+    card.includes("حد ضرر (SL):") && card.includes("هدف اول (TP1):") && card.includes("هدف دوم (TP2):") &&
+    card.includes("اعتبار:") && card.includes("تایید:") && card.includes("سبز") && card.includes("R:R | TP1:") && card.includes("TP2:") &&
+    card.includes("تایم‌فریم: M15 و M5 تحلیل | M5 ورود") && card.includes("مهلت ورود: تا") &&
+    card.includes("2026/11/30 | 07:30 تهران") && !card.includes("احتمال رسیدن") && !card.includes("ستاپ:") &&
+    !/[۰-۹]/.test(card) && !card.includes("تومان"));
+  // Dedupe: a second /watch with the same setup sends nothing and writes no state,
+  // but the tripwire answer is unchanged (same key, still alerting).
+  { const v2 = DB.row.version, n2 = SENT.length; w = await watch();
+    check("/watch dedupe: second poll with the same setup sends nothing, writes no state, same key (v5.10)",
+      w.alert === true && w.key === DB.row.state.last_alert.key && w.sent === false &&
+      SENT.length === n2 && DB.row.version === v2); } }
 watchFixture(CHOPPY);
 w = await watch();
 console.log("  watch CHOPPY fixture:", JSON.stringify(w));
@@ -491,5 +519,34 @@ check("/watch choppy bars (CHOP veto) -> silent, reason veto", w.alert === false
 check("/watch silent answer also carries trend + entryReason (observability)",
   w.trend && ["H4", "H1", "M15", "M5"].every((tf) => ["صعودی", "نزولی", "خنثی", "نامشخص"].includes(w.trend[tf])) &&
   typeof w.entryReason === "string" && w.entryReason.length > 0);
+// ---- v5.10 AMBER: Confirm AMBER + credibility >= 70 -> alert, TP1 only (card + tripwire)
+watchFixture(AMBER_BARS);
+DB.row.state.levels = structuredClone(AMBER_LEVELS);
+{ const vBefore = DB.row.version; SENT.length = 0; w = await watch();
+  console.log("  watch AMBER fixture:", JSON.stringify(w));
+  check("/watch AMBER setup -> alert, BUY, band AMBER, tp TP1 only",
+    w.alert === true && w.band === "AMBER" && w.dir === "BUY" && w.tp === "TP1 only" &&
+    w.confirm && w.confirm.score >= 45 && w.confirm.score < 65 && w.credibility >= 70 && w.sent === true);
+  const acard = SENT.length ? SENT[0].text : "";
+  check("/watch AMBER card has TP1 only (no TP2 line, R:R only TP1)",
+    acard.includes("هدف اول (TP1):") && !acard.includes("هدف دوم (TP2):") &&
+    acard.includes("R:R | TP1:") && !acard.includes("TP2:") && acard.includes("کهربایی"));
+  // AMBER card via the exported composer (unit-level, deterministic): same TP1-only rule.
+  const amberBest = { c: { side: "BUY", dir: 1, lo: 3650.40, hi: 3651.20, sl: 3647.66, tp1: 3653.67, tp2: 3664.65, score: 79,
+      reason: "قیمت به بازه‌ی ورود نزدیک است، این سطح هنوز کم امتحان شده؛ ولی سود احتمالی نسبت به ضرر کم است." },
+    confirm: { score: 61.5, chop: 38.4, adx15: 14, rsi: 46 }, qd: { band: "AMBER", tp: "TP1 only" } };
+  const amberCard = alertCard(amberBest, { untilMs: Date.parse("2026-11-30T13:11:00Z") }, new Date("2026-11-30T04:00:00Z"));
+  check("alertCard AMBER: TP1 only, worst-fill R:R (BUY fills at the top), no setupName, no probability, Latin digits",
+    amberCard.includes("هدف اول (TP1): `3653.67`") && !amberCard.includes("هدف دوم") &&
+    amberCard.includes("R:R | TP1: 1:0.70") && !amberCard.includes("TP2:") &&
+    amberCard.includes("اعتبار: 79 از 100") && amberCard.includes("تایید: 61.5 کهربایی") &&
+    amberCard.includes("مهلت ورود: تا 16:41") && amberCard.includes("2026/11/30 | 07:30 تهران") &&
+    !amberCard.includes("احتمال رسیدن") && !amberCard.includes("ستاپ:") && !/[۰-۹]/.test(amberCard));
+  const greenBest = { ...amberBest, qd: { band: "GREEN", tp: "TP1+TP2" },
+    confirm: { score: 74.4, chop: 38.9, adx15: 16, rsi: 47 }, c: { ...amberBest.c, score: 65 } };
+  const greenCard = alertCard(greenBest, { untilMs: Date.parse("2026-11-30T13:27:00Z") }, new Date("2026-11-30T04:00:00Z"));
+  check("alertCard GREEN: TP1+TP2, worst-fill R:R TP1 1:0.70 / TP2 1:3.80, سبز",
+    greenCard.includes("هدف دوم (TP2): `3664.65`") && greenCard.includes("R:R | TP1: 1:0.70 | TP2: 1:3.80") &&
+    greenCard.includes("تایید: 74.4 سبز") && greenCard.includes("مهلت ورود: تا 16:57")); }
 
 console.log(`\n${fails} failed`); process.exit(fails ? 1 : 0);
