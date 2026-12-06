@@ -1,6 +1,7 @@
 // Offline tests for the Edge Function (node >= 20): Telegram, GitHub, Supabase REST/RPC and JWKS are mocked.
 // usage: node supabase/functions/tg-bot/test.mjs   (nothing is sent anywhere)
 import { makeApp, alertCard } from "./app.js";
+import { watchKey } from "./confirm.js";
 import { CAL, basisStats, basisStatus, parseCalibrate, parseDuka, pickFeed, sessionOf, statsLines } from "./calib.js";
 import { sessionDate, HELP, render, parseAmount, normalize, teh, verifyOidc, toman, tomanShort, forexOpen, alertWindow, weekendClosed, closedLine, levelsMsg, levelsFresh, faDate, channelChat, publicReply, groupEnabled } from "./lib.js";
 let fails = 0;
@@ -9,7 +10,7 @@ const SB = "https://x.supabase.co";
 const DB = { row: { state: { equity_toman: 2085600, signals_sent: [], presession_sent: { "2026-11-13-pm": true } }, news: { windows: [] }, version: 0 }, vault: { tg_webhook_secret: "W".repeat(64) } };
 const SENT = [], DISPATCHED = [];
 const OBS = []; let OBS_FAIL = false, DUKA_DOWN = false; const DUKA = { A: [], B: [] };
-const TBL = { signals: [], journal: [] }, TBL_CALLS = []; let TBL_FAIL = false;
+const TBL = { signals: [], journal: [], signal_log: [] }, TBL_CALLS = []; let TBL_FAIL = false;
 let failHtml = false, failGroup = false, ghStatus = 204, raceOnce = false;
 const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (url, init = {}) => {
@@ -49,11 +50,11 @@ globalThis.fetch = async (url, init = {}) => {
     if (url.endsWith("/getMe")) return J({ ok: true, result: { username: "Xauscalperibot" } });
     if (url.endsWith("/getWebhookInfo")) return J({ ok: true, result: { url: DB.hook && DB.hook.url, pending_update_count: 0 } });
   }
-  const tm = url.match(/\/rest\/v1\/(signals|journal)(\?.*)?$/);
+  const tm = url.match(/\/rest\/v1\/(signals|journal|signal_log)(\?.*)?$/);
   if (tm) {   // tiny PostgREST: eq / in / gte / lte / lt filters, order, limit, on_conflict ignore, return=representation
     if (TBL_FAIL) return new Response("x", { status: 500 });
     TBL_CALLS.push({ t: tm[1], method: init.method || "GET", url });
-    const T = TBL[tm[1]], q = new URLSearchParams((tm[2] || "").slice(1)), pk = tm[1] === "signals" ? "id" : "trade_id";
+    const T = TBL[tm[1]], q = new URLSearchParams((tm[2] || "").slice(1)), pk = tm[1] === "signals" ? "id" : tm[1] === "signal_log" ? null : "trade_id";
     const fl = [...q.entries()].filter(([k]) => !["select", "order", "limit", "on_conflict"].includes(k));
     const ok = (r) => fl.every(([k, v]) => { const [op, ...rest] = v.split("."); const val = rest.join(".");
       const x = r[k] == null ? null : String(r[k]);
@@ -61,7 +62,7 @@ globalThis.fetch = async (url, init = {}) => {
       if (op === "not" && val === "is.null") return x !== null;
       if (op === "gte") return x !== null && x >= val; if (op === "lte") return x !== null && x <= val; if (op === "lt") return x !== null && x < val; return false; });
     const m = init.method || "GET";
-    if (m === "POST") { for (const r of JSON.parse(init.body)) if (!T.some((y) => y[pk] === r[pk])) T.push({ status: "sent", ...r }); return new Response(null, { status: 201 }); }
+    if (m === "POST") { for (const r of JSON.parse(init.body)) if (pk === null || !T.some((y) => y[pk] === r[pk])) T.push(tm[1] === "signal_log" ? { ...r } : { status: "sent", ...r }); return new Response(null, { status: 201 }); }
     if (m === "PATCH") { const b = JSON.parse(init.body), hit = T.filter(ok); for (const r of hit) Object.assign(r, b); return String(init.headers.prefer || "").includes("representation") ? J(hit) : new Response(null, { status: 204 }); }
     if (m === "DELETE") { for (const r of T.filter(ok)) T.splice(T.indexOf(r), 1); return new Response(null, { status: 204 }); }
     let rows = T.filter(ok);
@@ -482,7 +483,7 @@ DB.row.state.levels = null;
 w = await watch();
 check("/watch with no levels snapshot -> silent, reason no_levels", w.alert === false && w.reason === "no_levels");
 watchFixture(BOUNCE);
-{ const vBefore = DB.row.version; SENT.length = 0; w = await watch();
+{ const vBefore = DB.row.version; SENT.length = 0; const slogBefore = TBL.signal_log.length; w = await watch();
   console.log("  watch GREEN fixture:", JSON.stringify(w));
   check("/watch GREEN setup -> alert, BUY, key is an 8-hex dedupe token, confirm green, TP1+TP2",
     w.alert === true && w.band === "GREEN" && w.dir === "BUY" && /^[0-9a-f]{8}$/.test(w.key || "") &&
@@ -506,12 +507,32 @@ watchFixture(BOUNCE);
     card.includes("تایم‌فریم: M15 و M5 تحلیل | M5 ورود") && card.includes("مهلت ورود: تا") &&
     card.includes("2026/11/30 | 07:30 تهران") && !card.includes("احتمال رسیدن") && !card.includes("ستاپ:") &&
     !/[۰-۹]/.test(card) && !card.includes("تومان"));
+  // v5.11 signal log: the emitted alert is logged once (source 'watch'), with
+  // the same key as the tripwire, the Confirm diagnostics, and sent_to 'both'.
+  // No Toman, no balance, no personal data in the row.
+  { const slog = TBL.signal_log;
+    check("/watch GREEN setup is logged to signal_log once (source watch, same key, Confirm, sent_to both, no Toman)",
+      slog.length === slogBefore + 1 && slog[slog.length - 1].source === "watch" && slog[slog.length - 1].side === "BUY" &&
+      slog[slog.length - 1].setup_key === w.key && slog[slog.length - 1].sent_to === "both" &&
+      slog[slog.length - 1].credibility === w.credibility && slog[slog.length - 1].confirm_band === "GREEN" &&
+      Number.isFinite(slog[slog.length - 1].confirm_score) && slog[slog.length - 1].confirm_score >= 65 &&
+      Number.isFinite(slog[slog.length - 1].chop) && Number.isFinite(slog[slog.length - 1].adx15) &&
+      Number.isFinite(slog[slog.length - 1].rsi) &&
+      Number.isFinite(slog[slog.length - 1].entry_lo) && Number.isFinite(slog[slog.length - 1].entry_hi) &&
+      slog[slog.length - 1].entry_lo < slog[slog.length - 1].entry_hi &&
+      Number.isFinite(slog[slog.length - 1].sl) && Number.isFinite(slog[slog.length - 1].tp1) &&
+      Number.isFinite(slog[slog.length - 1].tp2) &&
+      slog[slog.length - 1].tehran_date === "2026-11-30" && slog[slog.length - 1].tehran_time === "07:30" &&
+      typeof slog[slog.length - 1].valid_until === "string" && slog[slog.length - 1].valid_until.length > 0 &&
+      !("toman" in slog[slog.length - 1]) && !("balance" in slog[slog.length - 1])); }
   // Dedupe: a second /watch with the same setup sends nothing and writes no state,
   // but the tripwire answer is unchanged (same key, still alerting).
-  { const v2 = DB.row.version, n2 = SENT.length; w = await watch();
+  { const v2 = DB.row.version, n2 = SENT.length, s2 = TBL.signal_log.length; w = await watch();
     check("/watch dedupe: second poll with the same setup sends nothing, writes no state, same key (v5.10)",
       w.alert === true && w.key === DB.row.state.last_alert.key && w.sent === false &&
-      SENT.length === n2 && DB.row.version === v2); } }
+      SENT.length === n2 && DB.row.version === v2);
+    check("/watch dedupe: second poll logs nothing to signal_log (v5.11)",
+      TBL.signal_log.length === s2); } }
 watchFixture(CHOPPY);
 w = await watch();
 console.log("  watch CHOPPY fixture:", JSON.stringify(w));
@@ -522,7 +543,7 @@ check("/watch silent answer also carries trend + entryReason (observability)",
 // ---- v5.10 AMBER: Confirm AMBER + credibility >= 70 -> alert, TP1 only (card + tripwire)
 watchFixture(AMBER_BARS);
 DB.row.state.levels = structuredClone(AMBER_LEVELS);
-{ const vBefore = DB.row.version; SENT.length = 0; w = await watch();
+{ const vBefore = DB.row.version; SENT.length = 0; const slogBefore = TBL.signal_log.length; w = await watch();
   console.log("  watch AMBER fixture:", JSON.stringify(w));
   check("/watch AMBER setup -> alert, BUY, band AMBER, tp TP1 only",
     w.alert === true && w.band === "AMBER" && w.dir === "BUY" && w.tp === "TP1 only" &&
@@ -531,6 +552,15 @@ DB.row.state.levels = structuredClone(AMBER_LEVELS);
   check("/watch AMBER card has TP1 only (no TP2 line, R:R only TP1)",
     acard.includes("هدف اول (TP1):") && !acard.includes("هدف دوم (TP2):") &&
     acard.includes("R:R | TP1:") && !acard.includes("TP2:") && acard.includes("کهربایی"));
+  // v5.11: the AMBER alert is logged too (source 'watch', band AMBER); the row
+  // still carries tp2 (the candidate's TP2) so the outcome check can score it,
+  // even though the card shows TP1 only.
+  { const slog = TBL.signal_log;
+    check("/watch AMBER setup is logged to signal_log (source watch, band AMBER, tp2 recorded)",
+      slog.length === slogBefore + 1 && slog[slog.length - 1].source === "watch" &&
+      slog[slog.length - 1].setup_key === w.key && slog[slog.length - 1].sent_to === "both" &&
+      slog[slog.length - 1].confirm_band === "AMBER" && slog[slog.length - 1].credibility === w.credibility &&
+      Number.isFinite(slog[slog.length - 1].tp2) && slog[slog.length - 1].tehran_date === "2026-11-30"); }
   // AMBER card via the exported composer (unit-level, deterministic): same TP1-only rule.
   const amberBest = { c: { side: "BUY", dir: 1, lo: 3650.40, hi: 3651.20, sl: 3647.66, tp1: 3653.67, tp2: 3664.65, score: 79,
       reason: "قیمت به بازه‌ی ورود نزدیک است، این سطح هنوز کم امتحان شده؛ ولی سود احتمالی نسبت به ضرر کم است." },
@@ -548,5 +578,27 @@ DB.row.state.levels = structuredClone(AMBER_LEVELS);
   check("alertCard GREEN: TP1+TP2, worst-fill R:R TP1 1:0.70 / TP2 1:3.80, سبز",
     greenCard.includes("هدف دوم (TP2): `3664.65`") && greenCard.includes("R:R | TP1: 1:0.70 | TP2: 1:3.80") &&
     greenCard.includes("تایید: 74.4 سبز") && greenCard.includes("مهلت ورود: تا 16:57")); }
+
+// ---- v5.11: /setup logs every setup it returns to signal_log (source 'setup')
+// Reuse the AMBER fixture (support just under the price, so /setup returns a BUY).
+CLOCK = U("2026-11-30T04:00:00Z");   // Monday 07:30 Tehran, market open
+watchFixture(AMBER_BARS);
+DB.row.state.levels = structuredClone(AMBER_LEVELS);
+{ const slogBefore = TBL.signal_log.length; SENT.length = 0;
+  const r = await tgSend("/setup");
+  const shown = r.out.length === 1 && r.out[0].includes("ستاپ") && r.out[0].includes("ورود:");
+  const rows = TBL.signal_log.slice(slogBefore);
+  check("/setup returns setups and logs each one to signal_log (source setup, sent_to owner, Confirm null)",
+    shown && rows.length >= 1 && rows.every((x) => x.source === "setup" && x.sent_to === "owner" &&
+      x.confirm_score === null && x.confirm_band === null && x.chop === null && x.adx15 === null && x.rsi === null &&
+      x.tehran_date === "2026-11-30" && x.tehran_time === "07:30" &&
+      Number.isFinite(x.entry_lo) && Number.isFinite(x.entry_hi) && Number.isFinite(x.sl) &&
+      Number.isFinite(x.tp1) && Number.isFinite(x.tp2) && Number.isFinite(x.credibility) &&
+      typeof x.valid_until === "string" && x.valid_until.length > 0) &&
+    rows.every((x) => x.setup_key === watchKey(x.tehran_date, x.side, x.entry_lo, x.entry_hi, x.sl)));
+  // The same setup via /setup and via /watch carries the same key (dedup by key).
+  const buy = rows.find((x) => x.side === "BUY");
+  check("/setup and /watch give the same key for the same setup (dedup by key)",
+    !!buy && TBL.signal_log.some((x) => x.source === "watch" && x.setup_key === buy.setup_key && x.side === "BUY")); }
 
 console.log(`\n${fails} failed`); process.exit(fails ? 1 : 0);
