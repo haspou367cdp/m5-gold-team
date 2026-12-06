@@ -8,6 +8,8 @@
 //                          only the decision + Confirm diagnostics. Polled every 5 min by the hook;
 //                          v5.10: a qualifying setup also makes the Edge send the alert card
 //                          itself (owner + group, deduped in bot_state), so the hook wakes no agent.
+//                          v5.11: every emitted setup card is also logged to public.signal_log
+//                          (source setup/watch, key, Confirm, sent_to) for the daily outcome check.
 // /calibrate: owner-entered DaryaGold price + live Dukascopy 1-minute bid/ask -> public.price_observations (service role only).
 // State: one row in public.bot_state (jsonb), optimistic versioning; secrets: Supabase Vault via RPC (service_role).
 import { CAL, CAL_HELP, STATUS_FA, basisStats, basisStatus, parseDuka, pickFeed, sessionOf, statsLines } from "./calib.js";
@@ -15,7 +17,7 @@ import { sessionDate, offsetOf, CHAT_ID, teh, normalize, handle, send, tg, dispa
 import * as A from "./assist.js";
 import * as C from "./confirm.js";
 
-export const BUILD = "2026-11-30-assistant-v5.10-direct";
+export const BUILD = "2026-12-06-assistant-v5.11-signallog";
 const DUKA = (side, ts) => "https://freeserv.dukascopy.com/2.0/index.php?path=chart%2Fjson3&instrument=XAU%2FUSD" +
   `&offer_side=${side}&interval=1MIN&splits=true&stocks=true&limit=30&time_direction=N&timestamp=${ts}&jsonp=_cb`;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -54,6 +56,20 @@ export function alertCard(best, v, now) {
   const t = teh(now);
   L.push("", "━━━━━━━━━━━━━━", "", `${t.date.replace(/-/g, "/")} | ${t.hm} تهران`);
   return L.join("\n");
+}
+
+// v5.11 (2026-12-06): signal log row — one row per emitted setup card, for the
+// daily outcome check (main). No Toman, no balance, no personal data. The checker
+// dedups by setup_key: the same setup emitted via /setup and later via /watch
+// carries the same key. Confirm fields are null on the /setup path (Confirm is
+// only computed in watchEval); the checker treats them as missing, not zero.
+function signalRow({ now, nowMs, source, side, lo, hi, sl, tp1, tp2, credibility, confirm, band, validUntilMs, key, sentTo }) {
+  const t = teh(now), conf = confirm || null;
+  return { emitted_at: new Date(nowMs).toISOString(), tehran_date: t.date, tehran_time: t.hm,
+    source, side, entry_lo: lo, entry_hi: hi, sl, tp1, tp2: tp2 ?? null, credibility,
+    confirm_score: conf ? conf.score : null, confirm_band: band || null,
+    chop: conf ? conf.chop : null, adx15: conf ? conf.adx15 : null, rsi: conf ? conf.rsi : null,
+    valid_until: new Date(validUntilMs).toISOString(), setup_key: key, sent_to: sentTo };
 }
 
 export function makeApp(cfg) {
@@ -197,6 +213,14 @@ export function makeApp(cfg) {
     await rest("setups?on_conflict=id", { method: "POST", body: rows, prefer: "resolution=ignore-duplicates,return=minimal" });
     return rows.length;
   }
+  // v5.11: signal log writer. Best-effort by design — a logging failure is
+  // recorded in the Edge log and never blocks the answer or the alert.
+  async function logSignal(rows) {
+    if (!rows || !rows.length) return;
+    try {
+      await rest("signal_log", { method: "POST", body: rows, prefer: "return=minimal" });
+    } catch (e) { console.error("signal_log:", String(e && e.message || e)); }
+  }
   // ---------------- setup watch (owner order 2026-11-30): GET /watch ----------------
   // Tripwire for the 5-minute hook. It runs the EXACT /setup evaluation (validity,
   // buildSetups, unit-aware RR) plus the Confirm port, and returns NO prices or levels —
@@ -282,6 +306,17 @@ export function makeApp(cfg) {
         const okGroup = claim.channel ? await send(env, text, claim.channel) : true;
         sent = okOwner && okGroup;
         if (!sent) console.error("watch alert: send failed", JSON.stringify({ key, band: best.qd.band, okOwner, okGroup }));
+        // v5.11: log the emitted alert card (source 'watch'). Only when at
+        // least one copy actually went out; sent_to names where it landed.
+        // The bot_state claim above already dedups (key, band), so /watch
+        // never logs the same pair twice.
+        const ownerSent = okOwner, groupSent = claim.channel ? okGroup : false;
+        if (ownerSent || groupSent) {
+          await logSignal([signalRow({ now, nowMs, source: "watch", side: best.c.side, lo: best.c.lo, hi: best.c.hi,
+            sl: best.c.sl, tp1: best.c.tp1, tp2: best.c.tp2, credibility: best.c.score,
+            confirm: best.confirm, band: best.qd.band, validUntilMs: v.untilMs, key,
+            sentTo: ownerSent && groupSent ? "both" : ownerSent ? "owner" : "group" })]);
+        }
       }
     } catch (e) { console.error("watch alert:", String(e && e.message || e)); }
     return { ...base, alert: true, reason: "ok", key,
@@ -341,6 +376,11 @@ export function makeApp(cfg) {
     const list = [...res.SELL.map((c, i) => ({ ...c, rank: i + 1 })), ...res.BUY.map((c, i) => ({ ...c, rank: i + 1 }))];
     try { await logSetups(list, q, v, group ? "group" : "owner", nowMs, trend); }
     catch (e) { console.error("setups log:", String(e && e.message || e)); }   // silent calibration log; never blocks the answer
+    // v5.11: log every setup the /setup reply shows (source 'setup'). Confirm
+    // is not computed on this path (null); the checker dedups by setup_key.
+    await logSignal(list.map((c) => signalRow({ now, nowMs, source: "setup", side: c.side, lo: c.lo, hi: c.hi, sl: c.sl,
+      tp1: c.tp1, tp2: c.tp2, credibility: c.score, confirm: null, band: null, validUntilMs: v.untilMs,
+      key: C.watchKey(teh(now).date, c.side, c.lo, c.hi, c.sl), sentTo: group ? "group" : "owner" })));
     return A.setupMsg(res, ctx, v, { group, snapNote });
   }
 
