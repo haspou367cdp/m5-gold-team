@@ -532,7 +532,32 @@ watchFixture(BOUNCE);
       w.alert === true && w.key === DB.row.state.last_alert.key && w.sent === false &&
       SENT.length === n2 && DB.row.version === v2);
     check("/watch dedupe: second poll logs nothing to signal_log (v5.11)",
-      TBL.signal_log.length === s2); } }
+      TBL.signal_log.length === s2); }
+  // v5.12 Fix 2 (level dedup): the same level re-emitted with slightly
+  // different lo/hi/sl (a fresh key) must NOT re-alert — dedup is by
+  // (date, side, entry midpoint within $1), ignoring credibility and band.
+  // Nudge the support by $0.10: same level, fresh key, midpoint moves $0.10.
+  { const v3 = DB.row.version, n3 = SENT.length, s3 = TBL.signal_log.length;
+    const prevKey = w.key;
+    DB.row.state.levels.short.below[0].price_dg = 3660.1;
+    DB.row.state.levels.short.below[0].zone_dg = [3659.6, 3660.6];
+    w = await watch();
+    console.log("  watch Fix 2 (nudged level):", JSON.stringify(w));
+    check("/watch v5.12 Fix 2: same level, fresh key (lo/hi shifted $0.10) -> suppressed, duplicate:true, no send, no log, no state write",
+      w.alert === true && w.key !== prevKey && w.sent === false && w.duplicate === true && w.suppressReason === "duplicate" &&
+      SENT.length === n3 && DB.row.version === v3 && TBL.signal_log.length === s3); }
+  // v5.12 Fix 3 (2h cooldown): a same-direction setup whose midpoint is
+  // within $2 of an emitted level (but more than $1 away, so Fix 2 does not
+  // catch it) is suppressed for 2h. Move the support to 3661.5 (mid ~$1.5
+  // from the GREEN mid ~3660): it qualifies, but the cooldown suppresses it.
+  { const v4 = DB.row.version, n4 = SENT.length, s4 = TBL.signal_log.length;
+    DB.row.state.levels.short.below[0].price_dg = 3661.5;
+    DB.row.state.levels.short.below[0].zone_dg = [3661.0, 3662.0];
+    w = await watch();
+    console.log("  watch Fix 3 (nearby level):", JSON.stringify(w));
+    check("/watch v5.12 Fix 3: nearby level ($1.5 from the emitted mid, <2h) -> suppressed, duplicate:true, cooldown, no send, no log",
+      w.alert === true && w.sent === false && w.duplicate === true && w.suppressReason === "cooldown" &&
+      SENT.length === n4 && DB.row.version === v4 && TBL.signal_log.length === s4); } }
 watchFixture(CHOPPY);
 w = await watch();
 console.log("  watch CHOPPY fixture:", JSON.stringify(w));
