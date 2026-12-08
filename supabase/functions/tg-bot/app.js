@@ -10,6 +10,11 @@
 //                          itself (owner + group, deduped in bot_state), so the hook wakes no agent.
 //                          v5.11: every emitted setup card is also logged to public.signal_log
 //                          (source setup/watch, key, Confirm, sent_to) for the daily outcome check.
+//                          v5.12: stale-zone suppression (near edge farther than max($2,
+//                          0.5xATR5) is not emitted), level-based dedup (same day/side,
+//                          entry midpoint within $1, ignoring credibility and band),
+//                          and a 2h cooldown (no same-direction setup within $2 of an
+//                          emitted level); suppressed re-emissions carry duplicate:true.
 // /calibrate: owner-entered DaryaGold price + live Dukascopy 1-minute bid/ask -> public.price_observations (service role only).
 // State: one row in public.bot_state (jsonb), optimistic versioning; secrets: Supabase Vault via RPC (service_role).
 import { CAL, CAL_HELP, STATUS_FA, basisStats, basisStatus, parseDuka, pickFeed, sessionOf, statsLines } from "./calib.js";
@@ -17,7 +22,7 @@ import { sessionDate, offsetOf, CHAT_ID, teh, normalize, handle, send, tg, dispa
 import * as A from "./assist.js";
 import * as C from "./confirm.js";
 
-export const BUILD = "2026-12-06-assistant-v5.11-signallog";
+export const BUILD = "2026-12-08-assistant-v5.12-efficiency";
 const DUKA = (side, ts) => "https://freeserv.dukascopy.com/2.0/index.php?path=chart%2Fjson3&instrument=XAU%2FUSD" +
   `&offer_side=${side}&interval=1MIN&splits=true&stocks=true&limit=30&time_direction=N&timestamp=${ts}&jsonp=_cb`;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -286,16 +291,40 @@ export function makeApp(cfg) {
     const best = good[0];
     const key = C.watchKey(teh(now).date, best.c.side, best.c.lo, best.c.hi, best.c.sl);
     // v5.10 (2026-11-30): direct alert — the Edge itself sends the card to the owner
-    // and the group the moment a setup qualifies (Has: "باید سریع بفرسته"), deduped
-    // on (key, band) in bot_state via mutate (atomic claim, so concurrent /watch
-    // polls cannot double-send). A band change with the same key re-sends; a score
-    // change inside the same band does not. The send is best-effort and never
-    // blocks the tripwire answer below; a failed send is logged, not retried.
-    let sent = false;
+    // and the group the moment a setup qualifies (Has: "باید سریع بفرسته").
+    // v5.12 (2026-12-08, Fix 2 + Fix 3): dedup is by LEVEL, not by the exact
+    // key. The old (key, band) dedup let the same level re-alert whenever
+    // lo/hi/sl shifted slightly (a fresh key) or the band changed — e.g. the
+    // 7 Dec 11:39/11:44 pair, the 22:22/22:27 pair, and the 8 Dec 20:52/20:57
+    // pair (same level/SL/TP, credibility 58.2 -> 59.5). Now an emission is
+    // recorded in bot_state.emit_hist as {date, side, mid, atMs} and a new
+    // emission is suppressed when (Fix 2) the same day, same side, entry
+    // midpoint is within $1 — ignoring credibility and band, the same rule
+    // the signal_log checker uses for grouping — or (Fix 3) within 2h a
+    // same-direction setup sits within $2 of an emitted level (the four
+    // 7 Dec evening SELLs at 3762-3765, 22:22/22:27/22:32/22:52, all filled
+    // and all stopped out). The old (key, band) check is kept as a fallback
+    // for state written before v5.12. The claim is atomic via mutate, so
+    // concurrent /watch polls cannot double-send. The send is best-effort
+    // and never blocks the tripwire answer below; a failed send is logged,
+    // not retried. A suppressed emission is reported with duplicate:true so
+    // the hook can tell it apart from a send failure.
+    const mid = r2((best.c.lo + best.c.hi) / 2), today = teh(now).date;
+    let sent = false, suppressed = null;
     try {
       const claim = await mutate(async (st) => {
         const last = st.last_alert || null;
-        if (last && last.key === key && last.band === best.qd.band) return null;   // already sent
+        if (last && last.key === key && last.band === best.qd.band) { suppressed = "duplicate"; return null; }   // pre-v5.12 state
+        const hist = Array.isArray(st.emit_hist) ? st.emit_hist : [];
+        for (const e of hist) {
+          if (e.side !== best.c.side) continue;
+          const d = Math.abs(e.mid - mid);
+          if (e.date === today && d <= 1) { suppressed = "duplicate"; return null; }   // Fix 2: same level, same day
+          if (d <= 2 && nowMs - e.atMs <= 2 * 3600 * 1000) { suppressed = "cooldown"; return null; }   // Fix 3: nearby level, 2h
+        }
+        const kept = hist.filter((e) => e.date === today || nowMs - e.atMs <= 2 * 3600 * 1000);
+        kept.push({ date: today, side: best.c.side, mid, atMs: nowMs });
+        st.emit_hist = kept;
         st.last_alert = { key, band: best.qd.band, at: teh(now).full };
         return { channel: channelChat(st) };
       });
@@ -308,8 +337,8 @@ export function makeApp(cfg) {
         if (!sent) console.error("watch alert: send failed", JSON.stringify({ key, band: best.qd.band, okOwner, okGroup }));
         // v5.11: log the emitted alert card (source 'watch'). Only when at
         // least one copy actually went out; sent_to names where it landed.
-        // The bot_state claim above already dedups (key, band), so /watch
-        // never logs the same pair twice.
+        // The bot_state claim above already dedups by level, so /watch
+        // never logs the same level twice.
         const ownerSent = okOwner, groupSent = claim.channel ? okGroup : false;
         if (ownerSent || groupSent) {
           await logSignal([signalRow({ now, nowMs, source: "watch", side: best.c.side, lo: best.c.lo, hi: best.c.hi,
@@ -319,9 +348,11 @@ export function makeApp(cfg) {
         }
       }
     } catch (e) { console.error("watch alert:", String(e && e.message || e)); }
-    return { ...base, alert: true, reason: "ok", key,
+    const ans = { ...base, alert: true, reason: "ok", key,
       band: best.qd.band, dir: best.c.side, credibility: best.c.score, confirm: confOf(best),
       tp: best.qd.tp, lowCredibility: !!best.qd.lowCredibility, entryReason: best.c.reason, sent };
+    if (suppressed) { ans.duplicate = true; ans.suppressReason = suppressed; }
+    return ans;
   }
   async function onAssist(a, { group }) {
     const now = clock(), nowMs = now.getTime(), open = forexOpen(now);
