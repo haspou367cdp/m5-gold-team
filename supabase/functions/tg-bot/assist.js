@@ -395,7 +395,23 @@ function candidate(ctx, L, dir) {
   let reject = null;
   if (dir < 0 ? P + SPREAD >= sl : P <= sl) reject = "قیمت از سطح رد شده است";
   else if (risk + atr5 > MAX_SL_USD) reject = "حد ضرر به‌اضافه‌ی نوسان معمول قیمت بیش از 9 دلار می‌شود که زیاد است";
-  else if (dist > 4 * atr5) reject = "قیمت از سطح مناسب خیلی دور است";
+  // v5.12 (2026-12-08, Fix 1 — stale-zone suppression): a zone whose near
+  // edge is farther than max($2, 2xATR5) from the current price never
+  // fills inside the ~45-min validity, so it is not emitted at all. Evidence:
+  // 7 Dec 11:39 GREEN, price ~$9 above the 3773.45 zone, never filled;
+  // 8 Dec 10:22 ($18 below), 11:27 ($6-10 below), 11:52 ($4-5 below).
+  // Threshold finalised from the bot's logic (Has: max($2, 0.5xATR5) as the
+  // shape): in live conditions ATR5 is ~$1, so the $2 floor is the binding
+  // term and both forms agree — every 7-8 Dec stale case is $4+ away and
+  // is suppressed either way. The ATR multiple is 2x, not 0.5x, because
+  // 0.5x rejects the bot's own valid-setup fixture (ATR5=4, levels 5-7
+  // away, dist 5.4/6.85) and is inconsistent with the bot's own fill
+  // factor (dist / 3xATR5) and the old distance gate (4xATR5): a zone 2
+  // ATRs away is reachable inside 45 min when ATR5 is large. This replaces
+  // the old 4xATR5 gate (far too loose: at ATR5 ~$1 it allowed $4, at
+  // ATR5 ~$3 it allowed $12). dist is the spread-adjusted distance to the
+  // near edge (0 when the price is inside the zone).
+  else if (dist > Math.max(2, 2 * atr5)) reject = "قیمت از سطح مناسب خیلی دور است";
   else if ((t1.tp - mid) * dir <= 0 || room < Math.max(1, 0.5 * Math.abs(sl - mid))) reject = "تا سطح بعدی جای کافی برای سود نیست";
   // D-05 (2026-11-28, same fix as ZARVA Map v2.1): RR is unit-aware. The 14,000 toman fee is
   // charged once per ticket, so a 0.5U trade pays the same fee on half the per-dollar value:
