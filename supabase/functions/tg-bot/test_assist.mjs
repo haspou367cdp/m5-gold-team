@@ -31,10 +31,10 @@ let FEED_DOWN = false;
 const LEVELS = (p) => ({ computed_at_tehran: "2026-11-18 18:25:00", adr_used_pct: 70, zone_half: 1.5, atr_m5: 4, price_dg: p,
   trend: { M5: { trend: "نزولی" }, M15: { trend: "نزولی" }, H1: { trend: "نزولی" }, H4: { trend: "نزولی" } },
   short: { above: [
-    { side: "resistance", kinds: ["London low"], price_dg: p + 6.2, zone_dg: [p + 4.7, p + 7.7], label_fa: "کف لندن", strength: "strong", touches_m15_3d: 2, distance_atr: 1.5 },
+    { side: "resistance", kinds: ["London low"], price_dg: p + 2.5, zone_dg: [p + 1.0, p + 4.0], label_fa: "کف لندن", strength: "strong", touches_m15_3d: 2, distance_atr: 1.4 },
     { side: "resistance", kinds: ["Round $50"], price_dg: p + 40.3, zone_dg: [p + 38.8, p + 41.8], label_fa: "رُند", strength: "medium", touches_m15_3d: 1, distance_atr: 10 }],
     below: [
-    { side: "support", kinds: ["H1 swing low"], price_dg: p - 7.4, zone_dg: [p - 8.9, p - 5.9], label_fa: "سوئینگ H1", strength: "strong", touches_m15_3d: 1, distance_atr: -1.8 },
+    { side: "support", kinds: ["H1 swing low"], price_dg: p - 2.5, zone_dg: [p - 4.0, p - 1.0], label_fa: "سوئینگ H1", strength: "strong", touches_m15_3d: 1, distance_atr: -1.4 },
     { side: "support", kinds: ["Week low"], price_dg: p - 19.6, zone_dg: [p - 21.1, p - 18.1], label_fa: "کف هفته", strength: "weak", touches_m15_3d: 0, distance_atr: -4.9 }] } });
 const TGCALLS = [];
 const DB = { row: { state: { equity_toman: 5689600, channel_id: GID, levels: LEVELS(3530), news_fetched_at: "2026-11-18 18:00" }, news: { windows: [] }, version: 0 }, vault: { tg_webhook_secret: "W".repeat(64), telegram_bot_token: "1:T" } };
@@ -146,6 +146,16 @@ const res = A.buildSetups(baseCtx());
 const allS = [...res.SELL, ...res.BUY];
 check("setups: at most 2 per side; a far level is rejected with a reason", res.SELL.length <= 2 && res.BUY.length <= 2 && res.SELL.length >= 1 && res.BUY.length >= 1 &&
   res.SELL.every((c) => c.level.price < 3560));
+// v5.12 Fix 1 (stale-zone): a zone whose near edge is farther than
+// max($2, 2xATR5) is rejected with "قیمت از سطح مناسب خیلی دور است".
+// Evidence: 7 Dec 11:39 GREEN, price ~$9 above the 3773.45 zone, never
+// filled; 8 Dec 10:22 ($18 below), 11:27 ($6-10 below), 11:52 ($4-5 below).
+const farCtx = baseCtx({ levels: [{ price: 3539, lo: 3537.5, hi: 3540.5, label: "دور", kinds: ["H1 swing high"], strength: "strong", touches: 2, side: "resistance", glued: false }], atr5: 1 });
+const farRes = A.buildSetups(farCtx);
+check("v5.12 stale zone: a level $9 away (ATR5 $1) is rejected, reason names the distance", farRes.SELL.length === 0 && farRes.why.SELL === "قیمت از سطح مناسب خیلی دور است");
+const nearCtx = baseCtx({ levels: [{ price: 3531.5, lo: 3530.5, hi: 3532.5, label: "نزدیک", kinds: ["H1 swing high"], strength: "strong", touches: 2, side: "resistance", glued: false }], atr5: 1 });
+const nearRes = A.buildSetups(nearCtx);
+check("v5.12 stale zone: a level $1.5 away (ATR5 $1) is still built", nearRes.SELL.length >= 1);
 check("every setup: range narrow (≤ $1.5), SL behind, TP1 before TP2, score 0-100, reason", allS.every((c) => c.hi - c.lo <= 1.51 && c.hi > c.lo &&
   (c.dir < 0 ? c.sl > c.hi && c.tp1 < c.lo && c.tp2 < c.tp1 : c.sl < c.lo && c.tp1 > c.hi && c.tp2 > c.tp1) && c.score >= 0 && c.score <= 100 && c.reason.length > 3));
 check("SL distance ≤ $9 and ≥ $1 from the best end", allS.every((c) => Math.abs(c.sl - c.worst) <= 9 && Math.abs(c.sl - c.best) >= 1));
@@ -165,25 +175,25 @@ check("score under 40 is flagged ⚠; empty side says clearly why", msgW.include
 const r0 = A.buildSetups(baseCtx({ levels: [] }));
 check("no levels → both sides say no sensible setup", !r0.SELL.length && !r0.BUY.length && r0.why.SELL && r0.why.BUY);
 // /e
-const pe = A.planEntry({ levels: lv, atr5: 4 }, -1, 3535.5);
-check("/e sell inside a resistance zone: SL behind that zone, TP1 before the next support", pe.sl > 3537.7 && pe.sl - 3535.5 <= 9 && pe.tp1 < 3530 && pe.tp2 < pe.tp1 && pe.slLevel && pe.tp1Level);
+const pe = A.planEntry({ levels: lv, atr5: 4 }, -1, 3532.0);
+check("/e sell inside a resistance zone: SL behind that zone, TP1 before the next support", pe.sl > 3534 && pe.sl - 3532.0 <= 9 && pe.tp1 < 3530 && pe.tp2 < pe.tp1 && pe.slLevel && pe.tp1Level);
 const em = A.entryMsg(pe, { quote: { dg: 3530 }, nowMs: ms("2026-11-18T15:00:00Z"), dirWhy: "روند کلی نزولی" });
 ALL.push(em);
 check("/e card: SL/TP1/TP2 with 1U and 0.5U net toman; alternatives note", ["حد ضرر: `", "حد سود 1: `", "حد سود 2: `", "1 واحد", "½ واحد", "فقط یکی از دو حد سود"].every((x) => em.includes(x)) &&
-  em.includes(A.tomanFa(A.netToman(-1, 3535.5, pe.sl, 1))));
+  em.includes(A.tomanFa(A.netToman(-1, 3532.0, pe.sl, 1))));
 const pf = A.planEntry({ levels: [], atr5: 4 }, 1, 3530);
 check("/e without a level nearby: volatility SL, still ≥ $1", pf.sl < 3529 && pf.tp1 > 3530 && !pf.slLevel);
 check("direction from trend; none when nothing is clear", A.directionFrom(down).dir === -1 && A.directionFrom({ M5: "خنثی", M15: "خنثی", H1: "خنثی", H4: "خنثی" }) === null);
 
 // alerts (pure)
 const t0 = ms("2026-11-18T15:00:00Z");
-check("level touch: price $1.2 short of the level (inside its zone) → no alert", A.levelAlerts(lv, [[t0 - 120000, 3532, 3533, 3531.5, 3533], [t0 - 60000, 3533, 3535.0, 3532.9, 3534.9]], { day: "2026-11-18", sent: {} }).length === 0);
-const la = A.levelAlerts(lv, [[t0 - 180000, 3532, 3533, 3531.5, 3533], [t0 - 120000, 3533, 3535.6, 3532.9, 3535.4], [t0 - 60000, 3535.4, 3535.5, 3532.8, 3533.0]], { day: "2026-11-18", sent: {} });
-check("level touch alert within $1: says how high price went, the gap, where it is now (bounced)", la.length === 1 && la[0].text.includes("سطح مقاومت `3536.2` نزدیک شد و برگشت") &&
-  la[0].text.includes("قیمت تا `3535.60` بالا رفت") && la[0].text.includes("دلار مانده به سطح") && la[0].text.includes("الان قیمت `3533.00` است") && la[0].text.includes("👀"));
-const lx = A.levelAlerts(lv, [[t0 - 120000, 3533, 3535.6, 3532.9, 3535.4], [t0 - 60000, 3535.4, 3538.9, 3535.3, 3538.6]], { day: "2026-11-18", sent: {} });
-check("level crossed: says it broke through and where price is now", lx.length === 1 && lx[0].text.includes("از سطح مقاومت `3536.2` رد شد") && lx[0].text.includes("بالای سطح"));
-check("level touch not repeated the same day", A.levelAlerts(lv, [[t0 - 60000, 3533, 3535.0, 3532.9, 3534.9]], { day: "2026-11-18", sent: { [la[0].key]: 1 } }).length === 0);
+check("level touch: price $1.2 short of the level (inside its zone) → no alert", A.levelAlerts(lv, [[t0 - 120000, 3530, 3531, 3529.5, 3531], [t0 - 60000, 3531, 3531.3, 3530.9, 3531.2]], { day: "2026-11-18", sent: {} }).length === 0);
+const la = A.levelAlerts(lv, [[t0 - 180000, 3530, 3531, 3529.5, 3531], [t0 - 120000, 3531, 3531.9, 3530.9, 3531.7], [t0 - 60000, 3531.7, 3531.8, 3530.8, 3531.0]], { day: "2026-11-18", sent: {} });
+check("level touch alert within $1: says how high price went, the gap, where it is now (bounced)", la.length === 1 && la[0].text.includes("سطح مقاومت `3532.5` نزدیک شد و برگشت") &&
+  la[0].text.includes("قیمت تا `3531.90` بالا رفت") && la[0].text.includes("دلار مانده به سطح") && la[0].text.includes("الان قیمت `3531.00` است") && la[0].text.includes("👀"));
+const lx = A.levelAlerts(lv, [[t0 - 120000, 3531, 3531.9, 3530.9, 3531.7], [t0 - 60000, 3531.7, 3534.2, 3531.6, 3533.9]], { day: "2026-11-18", sent: {} });
+check("level crossed: says it broke through and where price is now", lx.length === 1 && lx[0].text.includes("از سطح مقاومت `3532.5` رد شد") && lx[0].text.includes("بالای سطح"));
+check("level touch not repeated the same day", A.levelAlerts(lv, [[t0 - 60000, 3531, 3531.9, 3530.9, 3531.7]], { day: "2026-11-18", sent: { [la[0].key]: 1 } }).length === 0);
 const ta = A.trendAlerts({ M15: "خنثی", H1: "نزولی" }, { M15: "نزولی", H1: "نزولی" }, A.trendSummary(down), t0);
 check("trend change alert only for the TF that changed; none on first run", ta.length === 1 && ta[0].includes("روند 15 دقیقه‌ای عوض شد: از خنثی به نزولی") && ta[0].includes("حالا رو به پایین می‌رود") &&
   A.trendAlerts(undefined, { M15: "نزولی", H1: "نزولی" }, A.trendSummary(down), t0).length === 0);
@@ -320,6 +330,7 @@ check("tick: first run stores trend/vol state; alerts only to the owner", tk.sta
 const live = A.quoteOf(await A.fetchMarket(CLOCK.getTime(), { tfs: [] }), 0.02).dg;
 DB.row.state.levels.short.above[0] = { side: "resistance", kinds: ["NY high"], price_dg: live + 0.6, zone_dg: [live - 0.2, live + 1.4], label_fa: "سقف نیویورک", strength: "strong", touches_m15_3d: 1, distance_atr: 0.5 };
 DB.row.state.assist.tick_ms = CLOCK.getTime() - 4 * 60000;
+DB.row.state.assist.level_alert_ms = 0;   // the first tick may have touched a near fixture level; clear the 10-min level-alert cooldown so the forced touch below is evaluated
 CLOCK = U("2026-11-18T15:12:00Z");
 tk = await tick();
 const lvlMsgs = tk.out.filter((x) => x.text.includes("سطح"));
