@@ -1,0 +1,366 @@
+//@version=6
+// C22 Levels Map v1 — ultra-light MTF level zones for TradingView Basic.
+// Companion to C22 Crash Bid rev10: this indicator is the level map,
+// rev10 (visible only on 1m) is the frozen event view. Together they use
+// the two indicator slots of the free plan; add no third indicator.
+//
+// Market scope: USDT perpetuals only, chart M1/M5/M15. Use the same
+// exchange and the same USDT perpetual contract that C22 trades; never
+// substitute spot or another venue. Volume is the chart contract volume.
+//
+// Every level is a price ZONE with a floor and a ceiling, never a line
+// or a single number. Confluence = overlap of zones from several
+// timeframes/sources; the 0-10 score counts overlapping source weights.
+// A score of 8 is NOT an 80% success probability. Liquidity pools are a
+// structural estimate of likely stop clusters, not real liquidation or
+// order-book data. This map is analysis only; no statistical edge is
+// claimed and frozen C22 rules are untouched.
+//
+// No lookahead / no repainting by construction:
+// - MTF pivots are confirmed pivots (lag = pivot length) read with
+//   lookahead_off; a pivot appears only after its confirmation bar.
+// - PDH/PDL and PWH/PWL are the previous completed day/week.
+// - Session High/Low is the previous completed UTC session
+//   (00-08, 08-16, 16-24 UTC), tracked on chart bars.
+// - POC/VAH/VAL are an APPROXIMATE volume profile: 24 bins over the
+//   last N completed chart bars, each bar's volume assigned to the bin
+//   of its typical price. It is not tick-level volume profile.
+// - Break, retest and sweep labels fire on bar close only.
+//
+// Free-plan design: calc_bars_count=1200, five request.security calls
+// (15m, 1H, 4H, 1D, 1W tuples), at most 30 boxes / 20 labels / 5 lines,
+// profile bins computed on the last bar only, compact 2x5 table.
+// On M15, 1200 bars cover about 12.5 days; on M5 about 4 days; on M1
+// about 20 hours. Older local history is intentionally truncated.
+indicator("C22 Levels Map v1", shorttitle="C22 Levels v1", overlay=true, max_boxes_count=30, max_labels_count=20, max_lines_count=5, calc_bars_count=1200)
+
+// ── Inputs ───────────────────────────────────────────────────────────
+grpMain = "1 · Zones"
+showMtf     = input.bool(true, "MTF swing zones 15m/1H/4H/1D", group=grpMain)
+showPrev    = input.bool(true, "PDH/PDL + PWH/PWL zones", group=grpMain)
+showSession = input.bool(true, "Previous UTC session H/L zones", group=grpMain)
+showProfile = input.bool(true, "Approx POC / VAH / VAL zones", group=grpMain)
+showVwap    = input.bool(true, "Daily VWAP zone", group=grpMain)
+showPools   = input.bool(true, "Equal H/L liquidity pools", group=grpMain)
+showSd      = input.bool(true, "Supply / demand zones", group=grpMain)
+minScore    = input.float(3.0, "Minimum confluence score 0-10", group=grpMain, minval=0.0, maxval=10.0, step=0.5, tooltip="Zones below this score are hidden. Raise to declutter; 5-6 keeps only strong overlaps.")
+maxZones    = input.int(12, "Maximum zones drawn", group=grpMain, minval=4, maxval=24)
+maxDistPct  = input.float(6.0, "Maximum distance from price %", group=grpMain, minval=1.0, maxval=20.0, step=0.5)
+zoneAtrMult = input.float(0.15, "Zone half-width x ATR(14)", group=grpMain, minval=0.05, maxval=0.5, step=0.05)
+grpEvt = "2 · Events"
+showEvents  = input.bool(true, "Break / retest / sweep labels", group=grpEvt)
+useAlerts   = input.bool(false, "Alert on break / sweep", group=grpEvt, tooltip="Any alert() function call, once per bar close. Basic plan alert limits apply.")
+grpProf = "3 · Profile (approx)"
+profBars    = input.int(240, "Profile bars (completed)", group=grpProf, minval=60, maxval=600, step=20)
+grpDisp = "4 · Display"
+showTable   = input.bool(true, "Show compact table", group=grpDisp)
+tablePos    = input.string("Top right", "Table position", group=grpDisp, options=["Top right", "Top left", "Bottom right", "Bottom left"])
+
+// ── Helpers ──────────────────────────────────────────────────────────
+fp(x) => na(x) ? "—" : str.tostring(x, format.mintick)
+f1(x) => na(x) ? "—" : str.tostring(x, "#.#")
+
+atr14 = ta.atr(14)
+halfW = math.max(nz(atr14) * zoneAtrMult, close * 0.0005)
+tolPct = math.max(halfW / close * 100.0, 0.05)
+
+// ── MTF confirmed pivots + previous day/week (5 requests) ───────────
+// Pivot expression runs on the requested timeframe; the value is the
+// last confirmed pivot price on that timeframe.
+[p15h, p15l] = request.security(syminfo.tickerid, "15", [ta.valuewhen(not na(ta.pivothigh(5, 5)), high[5], 0), ta.valuewhen(not na(ta.pivotlow(5, 5)), low[5], 0)], lookahead=barmerge.lookahead_off)
+[p1h, p1l]   = request.security(syminfo.tickerid, "60", [ta.valuewhen(not na(ta.pivothigh(5, 5)), high[5], 0), ta.valuewhen(not na(ta.pivotlow(5, 5)), low[5], 0)], lookahead=barmerge.lookahead_off)
+[p4h, p4l]   = request.security(syminfo.tickerid, "240", [ta.valuewhen(not na(ta.pivothigh(5, 5)), high[5], 0), ta.valuewhen(not na(ta.pivotlow(5, 5)), low[5], 0)], lookahead=barmerge.lookahead_off)
+[pdh, pdl, p1dh, p1dl] = request.security(syminfo.tickerid, "D", [high[1], low[1], ta.valuewhen(not na(ta.pivothigh(3, 3)), high[3], 0), ta.valuewhen(not na(ta.pivotlow(3, 3)), low[3], 0)], lookahead=barmerge.lookahead_off)
+[pwh, pwl]   = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_off)
+
+// ── Previous completed UTC session H/L (chart bars, no request) ─────
+utcHour = hour(time, "UTC")
+sessId = utcHour < 8 ? 0 : utcHour < 16 ? 1 : 2
+var float curSessH = na
+var float curSessL = na
+var float prevSessH = na
+var float prevSessL = na
+var int curSessId = na
+var int curSessDay = na
+utcDay = dayofmonth(time, "UTC")
+if na(curSessId) or sessId != curSessId or utcDay != curSessDay
+    if not na(curSessId)
+        prevSessH := curSessH
+        prevSessL := curSessL
+    curSessId := sessId
+    curSessDay := utcDay
+    curSessH := high
+    curSessL := low
+else
+    curSessH := math.max(curSessH, high)
+    curSessL := math.min(curSessL, low)
+
+// ── Daily VWAP (chart contract volume) ───────────────────────────────
+vwapDay = ta.vwap(hlc3)
+
+// ── Equal highs/lows pools from confirmed chart pivots ──────────────
+var float[] pivH = array.new_float()
+var float[] pivL = array.new_float()
+ph = ta.pivothigh(5, 5)
+pl = ta.pivotlow(5, 5)
+if not na(ph)
+    array.push(pivH, high[5])
+    if array.size(pivH) > 8
+        array.shift(pivH)
+if not na(pl)
+    array.push(pivL, low[5])
+    if array.size(pivL) > 8
+        array.shift(pivL)
+
+// Pool = cluster of >=2 pivots within tolerance; returns floor/ceiling.
+poolRange(arr) =>
+    float lo = na
+    float hi = na
+    int cnt = 0
+    n = array.size(arr)
+    if n >= 2
+        for i = 0 to n - 1
+            vi = array.get(arr, i)
+            int c = 0
+            float mn = vi
+            float mx = vi
+            for j = 0 to n - 1
+                vj = array.get(arr, j)
+                if math.abs(vj / vi - 1.0) * 100.0 <= tolPct * 2.0
+                    c += 1
+                    mn := math.min(mn, vj)
+                    mx := math.max(mx, vj)
+            if c > cnt
+                cnt := c
+                lo := mn
+                hi := mx
+    [cnt >= 2 ? lo : na, cnt >= 2 ? hi : na, cnt]
+[poolHLo, poolHHi, poolHCnt] = poolRange(pivH)
+[poolLLo, poolLHi, poolLCnt] = poolRange(pivL)
+
+// ── Supply / demand: last displacement base zone ─────────────────────
+var float supLo = na
+var float supHi = na
+var float demLo = na
+var float demHi = na
+body = math.abs(close - open)
+if not na(atr14) and body > atr14 * 1.2
+    if close > open
+        demLo := math.min(low[1], open)
+        demHi := math.max(high[1], open)
+    else if close < open
+        supLo := math.min(low[1], open)
+        supHi := math.max(high[1], open)
+
+// ── Approximate volume profile, last bar only ────────────────────────
+var float pocPx = na
+var float vahPx = na
+var float valPx = na
+if barstate.islast and showProfile
+    nb = math.min(profBars, bar_index)
+    float mn = na
+    float mx = na
+    for i = 1 to nb
+        mn := na(mn) ? low[i] : math.min(mn, low[i])
+        mx := na(mx) ? high[i] : math.max(mx, high[i])
+    if not na(mn) and mx > mn
+        bins = 24
+        binW = (mx - mn) / bins
+        vols = array.new_float(bins, 0.0)
+        float totV = 0.0
+        for i = 1 to nb
+            v = nz(volume[i])
+            idx = math.min(bins - 1, math.max(0, int((hlc3[i] - mn) / binW)))
+            array.set(vols, idx, array.get(vols, idx) + v)
+            totV += v
+        int pocIdx = 0
+        float pocV = 0.0
+        for b = 0 to bins - 1
+            if array.get(vols, b) > pocV
+                pocV := array.get(vols, b)
+                pocIdx := b
+        int hiIdx = pocIdx
+        int loIdx = pocIdx
+        float accV = pocV
+        while accV < totV * 0.70 and (hiIdx < bins - 1 or loIdx > 0)
+            vUp = hiIdx < bins - 1 ? array.get(vols, hiIdx + 1) : -1.0
+            vDn = loIdx > 0 ? array.get(vols, loIdx - 1) : -1.0
+            if vUp >= vDn
+                hiIdx += 1
+                accV += math.max(vUp, 0.0)
+            else
+                loIdx -= 1
+                accV += math.max(vDn, 0.0)
+        pocPx := mn + (pocIdx + 0.5) * binW
+        vahPx := mn + (hiIdx + 1) * binW
+        valPx := mn + loIdx * binW
+
+// ── Candidate zones, confluence score, dedupe, draw (last bar) ──────
+var box[] drawnBoxes = array.new_box()
+var label[] drawnLabels = array.new_label()
+var float nearAbove = na
+var float nearAboveScore = na
+var float nearBelow = na
+var float nearBelowScore = na
+
+addCand(loArr, hiArr, wArr, nameArr, lo, hi, w, name) =>
+    if not na(lo) and not na(hi) and hi >= lo
+        array.push(loArr, lo)
+        array.push(hiArr, hi)
+        array.push(wArr, w)
+        array.push(nameArr, name)
+
+if barstate.islast
+    loArr = array.new_float()
+    hiArr = array.new_float()
+    wArr = array.new_float()
+    nameArr = array.new_string()
+    if showMtf
+        addCand(loArr, hiArr, wArr, nameArr, p15h - halfW, p15h + halfW, 1.0, "15m R")
+        addCand(loArr, hiArr, wArr, nameArr, p15l - halfW, p15l + halfW, 1.0, "15m S")
+        addCand(loArr, hiArr, wArr, nameArr, p1h - halfW, p1h + halfW, 2.0, "1H R")
+        addCand(loArr, hiArr, wArr, nameArr, p1l - halfW, p1l + halfW, 2.0, "1H S")
+        addCand(loArr, hiArr, wArr, nameArr, p4h - halfW, p4h + halfW, 3.0, "4H R")
+        addCand(loArr, hiArr, wArr, nameArr, p4l - halfW, p4l + halfW, 3.0, "4H S")
+        addCand(loArr, hiArr, wArr, nameArr, p1dh - halfW, p1dh + halfW, 4.0, "1D R")
+        addCand(loArr, hiArr, wArr, nameArr, p1dl - halfW, p1dl + halfW, 4.0, "1D S")
+    if showPrev
+        addCand(loArr, hiArr, wArr, nameArr, pdh - halfW, pdh + halfW, 3.0, "PDH")
+        addCand(loArr, hiArr, wArr, nameArr, pdl - halfW, pdl + halfW, 3.0, "PDL")
+        addCand(loArr, hiArr, wArr, nameArr, pwh - halfW, pwh + halfW, 4.0, "PWH")
+        addCand(loArr, hiArr, wArr, nameArr, pwl - halfW, pwl + halfW, 4.0, "PWL")
+    if showSession
+        addCand(loArr, hiArr, wArr, nameArr, prevSessH - halfW, prevSessH + halfW, 2.0, "Sess H")
+        addCand(loArr, hiArr, wArr, nameArr, prevSessL - halfW, prevSessL + halfW, 2.0, "Sess L")
+    if showProfile
+        addCand(loArr, hiArr, wArr, nameArr, pocPx - halfW, pocPx + halfW, 3.0, "POC~")
+        addCand(loArr, hiArr, wArr, nameArr, vahPx - halfW, vahPx + halfW, 2.0, "VAH~")
+        addCand(loArr, hiArr, wArr, nameArr, valPx - halfW, valPx + halfW, 2.0, "VAL~")
+    if showVwap
+        addCand(loArr, hiArr, wArr, nameArr, vwapDay - halfW, vwapDay + halfW, 2.0, "VWAP")
+    if showPools
+        addCand(loArr, hiArr, wArr, nameArr, poolHLo, poolHHi, 2.0 + poolHCnt * 0.5, "EQH pool")
+        addCand(loArr, hiArr, wArr, nameArr, poolLLo, poolLHi, 2.0 + poolLCnt * 0.5, "EQL pool")
+    if showSd
+        addCand(loArr, hiArr, wArr, nameArr, supLo, supHi, 2.0, "Supply")
+        addCand(loArr, hiArr, wArr, nameArr, demLo, demHi, 2.0, "Demand")
+
+    n = array.size(loArr)
+    scoreArr = array.new_float(n, 0.0)
+    tagArr = array.new_string(n, "")
+    for i = 0 to n - 1
+        float sc = 0.0
+        string tags = ""
+        for j = 0 to n - 1
+            overlap = array.get(loArr, j) <= array.get(hiArr, i) and array.get(hiArr, j) >= array.get(loArr, i)
+            if overlap
+                sc += array.get(wArr, j)
+                tags := tags == "" ? array.get(nameArr, j) : tags + "+" + array.get(nameArr, j)
+        array.set(scoreArr, i, math.min(sc, 10.0))
+        array.set(tagArr, i, tags)
+
+    // Sort indices by score descending (n <= 23, bubble sort is fine).
+    idxArr = array.new_int()
+    for i = 0 to n - 1
+        array.push(idxArr, i)
+    if n > 1
+        for a = 0 to n - 2
+            for b = 0 to n - 2 - a
+                if array.get(scoreArr, array.get(idxArr, b)) < array.get(scoreArr, array.get(idxArr, b + 1))
+                    tmp = array.get(idxArr, b)
+                    array.set(idxArr, b, array.get(idxArr, b + 1))
+                    array.set(idxArr, b + 1, tmp)
+
+    while array.size(drawnBoxes) > 0
+        box.delete(array.pop(drawnBoxes))
+    while array.size(drawnLabels) > 0
+        label.delete(array.pop(drawnLabels))
+    nearAbove := na
+    nearBelow := na
+    nearAboveScore := na
+    nearBelowScore := na
+    int drawn = 0
+    drawnLo = array.new_float()
+    drawnHi = array.new_float()
+    for k = 0 to n - 1
+        i = array.get(idxArr, k)
+        lo = array.get(loArr, i)
+        hi = array.get(hiArr, i)
+        mid = (lo + hi) / 2.0
+        sc = array.get(scoreArr, i)
+        distPct = math.abs(mid / close - 1.0) * 100.0
+        bool dup = false
+        if array.size(drawnLo) > 0
+            for d = 0 to array.size(drawnLo) - 1
+                if lo <= array.get(drawnHi, d) and hi >= array.get(drawnLo, d)
+                    dup := true
+        if sc >= minScore and distPct <= maxDistPct and not dup and drawn < maxZones
+            above = mid > close
+            strong = sc >= 8.0
+            bg = above ? color.new(#F23646, strong ? 72 : 86) : color.new(#089981, strong ? 72 : 86)
+            bd = above ? color.new(#F23646, 25) : color.new(#089981, 25)
+            bx = box.new(bar_index - 30, hi, bar_index + 15, lo, xloc=xloc.bar_index, extend=extend.right, border_color=bd, bgcolor=bg)
+            array.push(drawnBoxes, bx)
+            lb = label.new(bar_index + 15, mid, text=array.get(tagArr, i) + " · " + f1(sc) + "/10\n" + fp(lo) + " – " + fp(hi), style=label.style_label_left, color=color.new(#111827, 15), textcolor=color.white, size=size.small)
+            array.push(drawnLabels, lb)
+            array.push(drawnLo, lo)
+            array.push(drawnHi, hi)
+            drawn += 1
+            if above and (na(nearAbove) or mid < nearAbove)
+                nearAbove := mid
+                nearAboveScore := sc
+            if not above and (na(nearBelow) or mid > nearBelow)
+                nearBelow := mid
+                nearBelowScore := sc
+
+// ── Break / retest / sweep events on bar close ───────────────────────
+var float brokenLvl = na
+var int brokenDir = 0
+var label[] evtLabels = array.new_label()
+addEvt(txt, col) =>
+    if showEvents
+        lb = label.new(bar_index, high, text=txt, style=label.style_label_down, color=col, textcolor=color.white, size=size.small)
+        array.push(evtLabels, lb)
+        while array.size(evtLabels) > 10
+            label.delete(array.shift(evtLabels))
+    if useAlerts
+        alert("C22 Levels " + syminfo.ticker + " " + txt + " @ " + fp(close), alert.freq_once_per_bar_close)
+
+if barstate.isconfirmed
+    if showPools and not na(poolHHi) and high > poolHHi and close < poolHLo
+        addEvt("SWEEP EQH", color.new(#B7791F, 0))
+    if showPools and not na(poolLLo) and low < poolLLo and close > poolLHi
+        addEvt("SWEEP EQL", color.new(#B7791F, 0))
+    if showPrev and not na(pdh) and ta.crossover(close, pdh)
+        brokenLvl := pdh
+        brokenDir := 1
+        addEvt("BREAK PDH", color.new(#089981, 0))
+    if showPrev and not na(pdl) and ta.crossunder(close, pdl)
+        brokenLvl := pdl
+        brokenDir := -1
+        addEvt("BREAK PDL", color.new(#F23646, 0))
+    if not na(brokenLvl) and brokenDir == 1 and low <= brokenLvl + halfW and close > brokenLvl
+        addEvt("RETEST", color.new(#2563EB, 0))
+        brokenLvl := na
+        brokenDir := 0
+    if not na(brokenLvl) and brokenDir == -1 and high >= brokenLvl - halfW and close < brokenLvl
+        addEvt("RETEST", color.new(#2563EB, 0))
+        brokenLvl := na
+        brokenDir := 0
+
+// ── Compact table, last bar only ─────────────────────────────────────
+pos = tablePos == "Top left" ? position.top_left : tablePos == "Bottom right" ? position.bottom_right : tablePos == "Bottom left" ? position.bottom_left : position.top_right
+var table tbl = table.new(pos, 2, 5, bgcolor=color.new(#111827, 8), border_color=color.new(#475569, 25), border_width=1)
+if showTable and barstate.islast
+    cMain = color.new(#F8FAFC, 0)
+    cDim = color.new(#CBD5E1, 0)
+    table.cell(tbl, 0, 0, "C22 Levels v1", text_color=cMain, text_size=size.small)
+    table.cell(tbl, 1, 0, timeframe.period + " · zones", text_color=cDim, text_size=size.small)
+    table.cell(tbl, 0, 1, "Above", text_color=cDim, text_size=size.small)
+    table.cell(tbl, 1, 1, fp(nearAbove) + " · " + f1(nearAboveScore) + "/10", text_color=cMain, text_size=size.small)
+    table.cell(tbl, 0, 2, "Below", text_color=cDim, text_size=size.small)
+    table.cell(tbl, 1, 2, fp(nearBelow) + " · " + f1(nearBelowScore) + "/10", text_color=cMain, text_size=size.small)
+    table.cell(tbl, 0, 3, "POC~ / VWAP", text_color=cDim, text_size=size.small)
+    table.cell(tbl, 1, 3, fp(pocPx) + " / " + fp(vwapDay), text_color=cMain, text_size=size.small)
+    table.cell(tbl, 0, 4, "PDH / PDL", text_color=cDim, text_size=size.small)
+    table.cell(tbl, 1, 4, fp(pdh) + " / " + fp(pdl), text_color=cMain, text_size=size.small)
