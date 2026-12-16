@@ -1,0 +1,266 @@
+//@version=6
+// C22 "Crash bid" rev10 — ultra-light manual-entry view for TradingView Free/Basic.
+// Locked event logic is unchanged: resting bid = 0.98 x prior confirmed
+// M1 close; fill only when the next M1 low is strictly below the bid;
+// fill price = bid; TP = fill x 1.02; time exit at the open of the first
+// bar at/after fill + 4h; one position; NO stop loss in frozen C22.
+// The -2% line is the separate virtual-ledger shadow stop, display only.
+//
+// Free-plan design: calc_bars_count=1500, zero request.security calls,
+// manual LBank difference only, no BTC-regime request, no 60/240-bar
+// context calculations, one reusable bid-zone box, at most 20 labels,
+// and a compact 6-row table updated only on the last bar. On 1m, 1500
+// bars cover about 25 hours: enough for the 4h hold and 240-bar history
+// gate. Older local streak/result history is intentionally truncated.
+// Supply & Demand (MTF) is the second chart indicator; keep C22 visible
+// only on 1m and use the higher timeframe chart for zones.
+//
+// A single chart cannot prove universe cascade, BTC breaker state,
+// server silence/candidate status, ledger slots, or the exact LBank
+// difference. Those are explicit manual dashboard inputs below. While
+// any required context is unknown, the event is NOT labelled suitable.
+// The server/dashboard remains the judge. This is not a validated signal.
+// Alert setup: "Any alert() function call", once per bar close.
+// Keep calc_on_every_tick off.
+indicator("C22 Crash Bid [locked] rev10", shorttitle="C22 Crash Bid r10", overlay=true, max_labels_count=20, max_lines_count=5, max_boxes_count=5, calc_bars_count=1500)
+
+// ── Locked rules ─────────────────────────────────────────────────────
+dipPct    = input.float(2.0, "Dip % — locked 2.0", group="1 · Locked C22", minval=0.1, step=0.1, tooltip="Locked. Bid = 2% below the prior confirmed M1 close.")
+targetPct = input.float(2.0, "Target % — locked 2.0", group="1 · Locked C22", minval=0.1, step=0.1, tooltip="Locked. TP = 2% above the virtual fill.")
+holdHours = input.float(4.0, "Max hold hours — locked 4.0", group="1 · Locked C22", minval=0.5, step=0.5, tooltip="Locked. No stop loss; time exit at the open at/after fill + 4h.")
+
+// ── Server context: manual because one chart cannot see it ──────────
+cascadeKnown = input.bool(false, "Cascade count known from dashboard", group="2 · Server context", tooltip="Required for a suitable label. Unknown is never treated as safe.")
+cascade15m   = input.int(0, "Universe events, last 15m incl. this one", group="2 · Server context", minval=0, tooltip="Server hard gate: at most 25. Score reaches zero at 15.")
+breakerState = input.string("Unknown", "BTC cascade breaker", group="2 · Server context", options=["Unknown", "Pass", "Veto / pending"], tooltip="Copy the current dashboard state. Unknown or veto blocks a suitable label.")
+serverStatus = input.string("Unknown", "Server symbol status", group="2 · Server context", options=["Unknown", "Active", "Observation candidate", "Silenced"], tooltip="Silence/candidate status comes from independent server outcomes and slow-symbol data; one chart cannot prove it.")
+lbankKnown   = input.bool(false, "Manual LBank difference known", group="2 · Server context", tooltip="Use the dashboard value at the event minute.")
+lbankManual  = input.float(0.0, "Manual LBank difference %", group="2 · Server context", step=0.01, tooltip="Signed percent difference shown by the dashboard. Hard gate: absolute value at most 1%.")
+
+// ── Alert and cost display ───────────────────────────────────────────
+manualOnlyAlerts = input.bool(true, "Alert only manual-suitable fills", group="3 · Alert", tooltip="Default on. Turning it off alerts every fill with its verdict; fills never change.")
+levDisplay       = input.float(3.0, "Leverage shown in alert", group="3 · Alert", minval=0.1, maxval=5.0, step=0.5, tooltip="Display only. Monitor default 3x, hard cap 5x.")
+marginDisplay    = input.float(0.0, "Margin $ shown in alert (0 = hide)", group="3 · Alert", minval=0.0, step=1.0)
+feePctSide       = input.float(0.05, "Fee % per side — locked scenario", group="3 · Alert", minval=0.0, step=0.01, tooltip="Model scenario only; measured account cost is not available in Pine.")
+slipPctSide      = input.float(0.05, "Slippage % per side — locked scenario", group="3 · Alert", minval=0.0, step=0.01, tooltip="Model scenario only. Funding is not included.")
+
+// ── Display ──────────────────────────────────────────────────────────
+showZone   = input.bool(true, "Show current bid zone", group="4 · Display")
+showLines  = input.bool(true, "Show TP and shadow-stop lines", group="4 · Display")
+showLabels = input.bool(true, "Show fill / exit labels", group="4 · Display")
+maxLabels  = input.int(10, "Maximum labels kept", group="4 · Display", minval=5, maxval=20, tooltip="Lower is lighter. Oldest labels are deleted explicitly.")
+showTable  = input.bool(true, "Show compact status table", group="4 · Display")
+tablePos   = input.string("Top right", "Table position", group="4 · Display", options=["Top right", "Top left", "Bottom right", "Bottom left"])
+
+// ── Helpers ──────────────────────────────────────────────────────────
+f2(x) => na(x) ? "—" : str.tostring(x, "#.##")
+fs(x) => na(x) ? "—" : (x >= 0 ? "+" : "") + str.tostring(x, "#.##")
+fp(x) => na(x) ? "—" : str.tostring(x, format.mintick)
+clamp01(x) => math.max(0.0, math.min(1.0, x))
+
+isM1 = timeframe.period == "1"
+costPctRT = 2.0 * (feePctSide + slipPctSide)
+costR = costPctRT / 2.0
+
+// Only the series needed for the server score. Quote volume remains an
+// approximation: chart volume x close, not the venue quote-volume field.
+quoteVol = na(volume) ? na : volume * close
+q12 = math.sum(quoteVol, 12)
+medianPrior = ta.median(quoteVol[1], 11)
+zeroMedianBurst = not na(quoteVol) and quoteVol > 0 and not na(medianPrior) and medianPrior == 0
+ratioManual = zeroMedianBurst ? na : not na(quoteVol) and not na(medianPrior) and medianPrior > 0 ? quoteVol / medianPrior : na
+
+// Manual only: rev10 makes zero data requests on the Free plan.
+lbankDiff = lbankKnown ? lbankManual : na
+
+forward21 = str.contains(",BTCUSDT,ETHUSDT,SOLUSDT,AAVEUSDT,TRXUSDT,CELOUSDT,QNTUSDT,ENAUSDT,ALGOUSDT,YFIUSDT,DUSKUSDT,ARUSDT,CRVUSDT,ZECUSDT,TAOUSDT,DASHUSDT,IDUSDT,SNXUSDT,SANDUSDT,KASUSDT,TUSDT,", "," + syminfo.ticker + ",")
+
+// ── Frozen position state ────────────────────────────────────────────
+var float bidPx = na
+var float fillPx = na
+var int fillTime = na
+var int fillBar = na
+var float tpPx = na
+var bool inPos = false
+var float totalR = 0.0
+var int nTrades = 0
+var int nTp = 0
+var int nTime = 0
+var float lastR = na
+var float maeR = na
+
+// Independent +2% / -2% / 4h outcome state for the local streak label.
+// This mirrors the EXP-077 outcome definition, but only for fills this
+// chart can see; the server status input above remains authoritative.
+var bool outcomeOpen = false
+var float outcomeEntry = na
+var int outcomeTime = na
+var int outcomeBar = na
+var int winStreak = 0
+var int lossStreak = 0
+var int lastShadowTime = na
+var int lastExitTime = na
+var bool prevShadow = false
+
+var float lastScore = na
+var bool lastSuitable = false
+var string lastFailed = "—"
+var string lastComp = "—"
+var float lastPenPct = na
+var float lastQ12 = na
+var float lastRatio = na
+
+var int firstBar = bar_index
+var label[] labelBox = array.new_label()
+addLabel(_bar, _price, _text, _style, _color) =>
+    if showLabels
+        _lab = label.new(_bar, _price, text=_text, style=_style, color=_color, textcolor=color.white, size=size.small)
+        array.push(labelBox, _lab)
+        while array.size(labelBox) > maxLabels
+            label.delete(array.shift(labelBox))
+
+if isM1
+    // Independent outcome resolution. In one candle, SL is checked
+    // before TP, matching the conservative server outcome convention.
+    if outcomeOpen and bar_index > outcomeBar
+        float outcomeNet = na
+        if time >= outcomeTime + int(holdHours * 3600000)
+            outcomeNet := (open / outcomeEntry - 1.0) / 0.02 - costR
+        else if low <= outcomeEntry * 0.98
+            outcomeNet := -1.0 - costR
+            lastShadowTime := time
+            prevShadow := true
+        else if high > outcomeEntry * (1.0 + targetPct / 100.0)
+            outcomeNet := targetPct / 2.0 - costR
+        if not na(outcomeNet)
+            winStreak := outcomeNet > 0 ? winStreak + 1 : 0
+            lossStreak := outcomeNet < 0 ? lossStreak + 1 : 0
+            outcomeOpen := false
+            outcomeEntry := na
+
+    // Frozen position: time exit first, then TP. No stop loss.
+    if inPos
+        if time < fillTime + int(holdHours * 3600000)
+            advR = (low / fillPx - 1.0) / 0.02
+            maeR := na(maeR) ? advR : math.min(maeR, advR)
+        if time >= fillTime + int(holdHours * 3600000)
+            exitPx = open
+            netR = (exitPx / fillPx - 1.0) / 0.02 - costR
+            totalR += netR
+            nTrades += 1
+            nTime += 1
+            lastR := netR
+            addLabel(bar_index, high, "TIME EXIT " + fs(netR) + "R", label.style_label_down, color.new(#B7791F, 0))
+            alert("C22 TIME EXIT " + syminfo.ticker + " @ " + fp(exitPx) + " · " + fs(netR) + "R net · MAE " + f2(maeR) + "R", alert.freq_once_per_bar)
+            inPos := false
+            fillPx := na
+            tpPx := na
+            lastExitTime := time
+        else if bar_index > fillBar and high > tpPx
+            netR = targetPct / 2.0 - costR
+            totalR += netR
+            nTrades += 1
+            nTp += 1
+            lastR := netR
+            addLabel(bar_index, low, "TP " + fs(netR) + "R", label.style_label_up, color.new(#167A63, 0))
+            alert("C22 TP " + syminfo.ticker + " @ " + fp(tpPx) + " · " + fs(netR) + "R net · MAE " + f2(maeR) + "R", alert.freq_once_per_bar)
+            inPos := false
+            fillPx := na
+            tpPx := na
+            lastExitTime := time
+
+    if not inPos
+        if not na(bidPx) and low < bidPx
+            fillPx := bidPx
+            fillTime := time
+            fillBar := bar_index
+            tpPx := fillPx * (1.0 + targetPct / 100.0)
+            inPos := true
+            outcomeOpen := true
+            outcomeEntry := fillPx
+            outcomeTime := time
+            outcomeBar := bar_index
+            prevShadow := false
+            lastPenPct := (bidPx - low) / bidPx * 100.0
+            maeR := (low / fillPx - 1.0) / 0.02
+
+            // Server score formula and hard gates. Deep penetration
+            // over 1.5% is EXP-073 shadow information, not a live gate.
+            penPts = 25.0 * math.max(0.0, 1.0 - lastPenPct)
+            penOk = lastPenPct <= 0.75
+            liqPts = 0.0
+            if not na(q12)
+                liqPts := 15.0 * clamp01((math.log10(math.max(q12, 1.0)) - 4.0) / (math.log10(500000.0) - 4.0))
+                if zeroMedianBurst
+                    liqPts += 10.0
+                else if not na(ratioManual)
+                    liqPts += 10.0 * clamp01((ratioManual - 0.5) / 1.5)
+            liqOk = not na(q12) and q12 >= 50000.0 and (zeroMedianBurst or (not na(ratioManual) and ratioManual >= 0.8))
+            diffPts = na(lbankDiff) ? 0.0 : 15.0 * clamp01((1.0 - math.abs(lbankDiff)) / 0.9)
+            diffOk = not na(lbankDiff) and math.abs(lbankDiff) <= 1.0
+            cascPts = cascadeKnown ? 15.0 * clamp01((15.0 - cascade15m) / 13.0) : 0.0
+            cascOk = cascadeKnown and cascade15m <= 25
+            historyKnown = bar_index - firstBar >= 240
+            minsSl = na(lastShadowTime) ? na : (time - lastShadowTime) / 60000.0
+            rePts = not historyKnown ? 0.0 : na(minsSl) or minsSl >= 240.0 ? 10.0 : minsSl <= 60.0 ? 0.0 : 10.0 * (minsSl - 60.0) / 180.0
+            reOk = historyKnown and (na(minsSl) or minsSl > 60.0)
+            slipSide = na(q12) ? 0.15 : q12 >= 500000.0 ? 0.03 : q12 >= 100000.0 ? 0.05 : q12 >= 50000.0 ? 0.08 : 0.15
+            estCost = 0.12 + 2.0 * slipSide
+            costPts = 10.0 * clamp01((0.50 - estCost) / 0.32)
+            costOk = estCost <= 0.35
+            breakerOk = breakerState == "Pass"
+            statusOk = serverStatus == "Active" or serverStatus == "Observation candidate"
+            score = penPts + liqPts + diffPts + cascPts + rePts + costPts
+            suitable = score >= 70.0 and penOk and liqOk and diffOk and cascOk and reOk and costOk and breakerOk and statusOk
+            failed = (score >= 70.0 ? "" : "score ") + (penOk ? "" : "penetration ") + (liqOk ? "" : "liquidity ") + (diffOk ? "" : "lbank_diff ") + (cascOk ? "" : cascadeKnown ? "cascade " : "cascade_unknown ") + (reOk ? "" : historyKnown ? "reentry " : "reentry_history_unknown ") + (costOk ? "" : "cost ") + (breakerOk ? "" : "btc_breaker ") + (statusOk ? "" : "server_status")
+            lastScore := score
+            lastSuitable := suitable
+            lastFailed := failed == "" ? "—" : failed
+            lastComp := "pen " + f2(penPts) + " · liq " + f2(liqPts) + " · diff " + f2(diffPts) + " · casc " + f2(cascPts) + " · re " + f2(rePts) + " · cost " + f2(costPts)
+            lastQ12 := q12
+            lastRatio := ratioManual
+            deepShadow = lastPenPct > 1.5 ? "\ndeep shadow veto >1.5%" : ""
+            addLabel(bar_index, low, "FILL " + fp(fillPx) + "\n" + f2(score) + "/100 " + (suitable ? "SUITABLE" : "NOT SUITABLE") + (suitable ? "" : "\n" + lastFailed) + deepShadow, label.style_label_up, color.new(suitable ? #167A63 : #B42318, 0))
+            if suitable or not manualOnlyAlerts
+                alert("🟢 " + syminfo.ticker + " · لانگ · امتیاز " + str.tostring(math.round(score)) + "/100\n" + syminfo.prefix + " · " + str.format_time(time, "yyyy-MM-dd HH:mm", "Asia/Tehran") + " تهران · اهرم " + f2(levDisplay) + "x\n\nورود (بید مدل) " + fp(fillPx) + "\nحد سود +2% قیمت " + fp(tpPx) + "\nحد ضرر سایه -2% قیمت " + fp(fillPx * 0.98) + (marginDisplay > 0 ? "\nمارجین " + f2(marginDisplay) + "$" : "") + (suitable ? "" : "\nfailed: " + lastFailed) + "\n\nبید مدل است، نه قیمت لحظه‌ای؛ سیگنال اعتبارسنجی‌شده نیست.", alert.freq_once_per_bar)
+            bidPx := na
+        else
+            bidPx := close * (1.0 - dipPct / 100.0)
+
+// ── Lightweight plots and one reusable current bid zone ─────────────
+plot(showLines and isM1 and inPos ? tpPx : na, title="TP +2%", color=color.new(#167A63, 0), style=plot.style_linebr, linewidth=2)
+plot(showLines and isM1 and inPos ? fillPx * 0.98 : na, title="Shadow stop -2% (display only)", color=color.new(#B42318, 0), style=plot.style_linebr, linewidth=1)
+plot(isM1 and not inPos ? bidPx : na, title="Resting bid", color=color.new(#2563EB, 0), style=plot.style_linebr, linewidth=2)
+
+var box bidZone = na
+if barstate.islast
+    if showZone and isM1 and not inPos and not na(bidPx)
+        if na(bidZone)
+            bidZone := box.new(bar_index, bidPx * 1.001, bar_index + 1, bidPx * 0.999, xloc=xloc.bar_index, extend=extend.right, border_color=color.new(#2563EB, 35), bgcolor=color.new(#2563EB, 88), text="C22 bid zone", text_color=color.new(#2563EB, 0), text_size=size.small)
+        else
+            box.set_lefttop(bidZone, bar_index, bidPx * 1.001)
+            box.set_rightbottom(bidZone, bar_index + 1, bidPx * 0.999)
+    else if not na(bidZone)
+        box.delete(bidZone)
+        bidZone := na
+
+// ── Compact status table, last bar only ──────────────────────────────
+pos = tablePos == "Top left" ? position.top_left : tablePos == "Bottom right" ? position.bottom_right : tablePos == "Bottom left" ? position.bottom_left : position.top_right
+var table statusTable = table.new(pos, 2, 6, bgcolor=color.new(#111827, 8), border_color=color.new(#475569, 25), border_width=1)
+if showTable and barstate.islast
+    cMain = color.new(#F8FAFC, 0)
+    cDim = color.new(#CBD5E1, 0)
+    cWarn = color.new(#FCA5A5, 0)
+    cGood = color.new(#6EE7B7, 0)
+    table.cell(statusTable, 0, 0, "C22 Crash Bid r10", text_color=cMain, text_size=size.small)
+    table.cell(statusTable, 1, 0, not isM1 ? "USE 1m CHART" : inPos ? "IN POSITION" : "BID RESTING", text_color=not isM1 or inPos ? cWarn : cGood, text_size=size.small)
+    table.cell(statusTable, 0, 1, inPos ? "Entry / TP" : "Bid / distance", text_color=cDim, text_size=size.small)
+    table.cell(statusTable, 1, 1, inPos ? fp(fillPx) + " / " + fp(tpPx) : fp(bidPx) + " / " + fs(not na(bidPx) and bidPx > 0 ? (close / bidPx - 1.0) * 100.0 : na) + "%", text_color=cMain, text_size=size.small)
+    table.cell(statusTable, 0, 2, "Last score", text_color=cDim, text_size=size.small)
+    table.cell(statusTable, 1, 2, na(lastScore) ? "no fill yet" : f2(lastScore) + "/100 · " + (lastSuitable ? "SUITABLE" : "NOT SUITABLE"), text_color=lastSuitable ? cGood : cWarn, text_size=size.small)
+    table.cell(statusTable, 0, 3, "Failed gates", text_color=cDim, text_size=size.small)
+    table.cell(statusTable, 1, 3, lastFailed, text_color=lastFailed == "—" ? cMain : cWarn, text_size=size.small)
+    table.cell(statusTable, 0, 4, "Server context", text_color=cDim, text_size=size.small)
+    table.cell(statusTable, 1, 4, "cascade " + (cascadeKnown ? str.tostring(cascade15m) + "/25" : "unknown") + " · breaker " + breakerState + " · " + serverStatus, text_color=cMain, text_size=size.small)
+    table.cell(statusTable, 0, 5, "Frozen result ex-funding", text_color=cDim, text_size=size.small)
+    table.cell(statusTable, 1, 5, fs(totalR) + "R · " + str.tostring(nTrades) + " trades · MAE " + f2(maeR) + "R", text_color=cMain, text_size=size.small)
