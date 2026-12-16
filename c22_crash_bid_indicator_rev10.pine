@@ -48,7 +48,7 @@ slipPctSide      = input.float(0.05, "Slippage % per side — locked scenario", 
 showZone   = input.bool(true, "Show current bid zone", group="4 · Display")
 showLines  = input.bool(true, "Show TP and shadow-stop lines", group="4 · Display")
 showLabels = input.bool(true, "Show fill / exit labels", group="4 · Display")
-maxLabels  = input.int(10, "Maximum labels kept", group="4 · Display", minval=5, maxval=20, tooltip="Lower is lighter. Oldest labels are deleted explicitly.")
+maxLabels  = input.int(6, "Maximum labels kept", group="4 · Display", minval=5, maxval=20, tooltip="Lower is lighter. Oldest labels are deleted explicitly.")
 showTable  = input.bool(true, "Show compact status table", group="4 · Display")
 tablePos   = input.string("Top right", "Table position", group="4 · Display", options=["Top right", "Top left", "Bottom right", "Bottom left"])
 
@@ -162,7 +162,7 @@ if isM1
             nTrades += 1
             nTp += 1
             lastR := netR
-            addLabel(bar_index, low, "TP " + fs(netR) + "R", label.style_label_up, color.new(#167A63, 0))
+            addLabel(bar_index, low, "TP " + fs(netR) + "R", label.style_label_up, color.new(#089981, 0))
             alert("C22 TP " + syminfo.ticker + " @ " + fp(tpPx) + " · " + fs(netR) + "R net · MAE " + f2(maeR) + "R", alert.freq_once_per_bar)
             inPos := false
             fillPx := na
@@ -220,7 +220,7 @@ if isM1
             lastQ12 := q12
             lastRatio := ratioManual
             deepShadow = lastPenPct > 1.5 ? "\ndeep shadow veto >1.5%" : ""
-            addLabel(bar_index, low, "FILL " + fp(fillPx) + "\n" + f2(score) + "/100 " + (suitable ? "SUITABLE" : "NOT SUITABLE") + (suitable ? "" : "\n" + lastFailed) + deepShadow, label.style_label_up, color.new(suitable ? #167A63 : #B42318, 0))
+            addLabel(bar_index, low, "FILL " + fp(fillPx) + "\n" + f2(score) + "/100 " + (suitable ? "SUITABLE" : "NOT SUITABLE") + (suitable ? "" : "\n" + lastFailed) + deepShadow, label.style_label_up, color.new(suitable ? #089981 : #F23646, 0))
             if suitable or not manualOnlyAlerts
                 alert("🟢 " + syminfo.ticker + " · لانگ · امتیاز " + str.tostring(math.round(score)) + "/100\n" + syminfo.prefix + " · " + str.format_time(time, "yyyy-MM-dd HH:mm", "Asia/Tehran") + " تهران · اهرم " + f2(levDisplay) + "x\n\nورود (بید مدل) " + fp(fillPx) + "\nحد سود +2% قیمت " + fp(tpPx) + "\nحد ضرر سایه -2% قیمت " + fp(fillPx * 0.98) + (marginDisplay > 0 ? "\nمارجین " + f2(marginDisplay) + "$" : "") + (suitable ? "" : "\nfailed: " + lastFailed) + "\n\nبید مدل است، نه قیمت لحظه‌ای؛ سیگنال اعتبارسنجی‌شده نیست.", alert.freq_once_per_bar)
             bidPx := na
@@ -228,15 +228,15 @@ if isM1
             bidPx := close * (1.0 - dipPct / 100.0)
 
 // ── Lightweight plots and one reusable current bid zone ─────────────
-plot(showLines and isM1 and inPos ? tpPx : na, title="TP +2%", color=color.new(#167A63, 0), style=plot.style_linebr, linewidth=2)
-plot(showLines and isM1 and inPos ? fillPx * 0.98 : na, title="Shadow stop -2% (display only)", color=color.new(#B42318, 0), style=plot.style_linebr, linewidth=1)
-plot(isM1 and not inPos ? bidPx : na, title="Resting bid", color=color.new(#2563EB, 0), style=plot.style_linebr, linewidth=2)
+plot(showLines and isM1 and inPos ? tpPx : na, title="TP +2%", color=color.new(#089981, 0), style=plot.style_linebr, linewidth=2)
+plot(showLines and isM1 and inPos ? fillPx * 0.98 : na, title="Shadow stop -2% (display only)", color=color.new(#F23646, 0), style=plot.style_linebr, linewidth=1)
+plot(isM1 and not inPos ? bidPx : na, title="Resting bid", color=color.new(#2962FF, 0), style=plot.style_linebr, linewidth=2)
 
 var box bidZone = na
 if barstate.islast
     if showZone and isM1 and not inPos and not na(bidPx)
         if na(bidZone)
-            bidZone := box.new(bar_index, bidPx * 1.001, bar_index + 1, bidPx * 0.999, xloc=xloc.bar_index, extend=extend.right, border_color=color.new(#2563EB, 35), bgcolor=color.new(#2563EB, 88), text="C22 bid zone", text_color=color.new(#2563EB, 0), text_size=size.small)
+            bidZone := box.new(bar_index, bidPx * 1.001, bar_index + 1, bidPx * 0.999, xloc=xloc.bar_index, extend=extend.right, border_color=color.new(#2962FF, 35), bgcolor=color.new(#2962FF, 88), text="C22 bid zone", text_color=color.new(#2962FF, 0), text_size=size.small)
         else
             box.set_lefttop(bidZone, bar_index, bidPx * 1.001)
             box.set_rightbottom(bidZone, bar_index + 1, bidPx * 0.999)

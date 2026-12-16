@@ -17,8 +17,9 @@
 // claimed and frozen C22 rules are untouched.
 //
 // No lookahead / no repainting by construction:
-// - MTF pivots are confirmed pivots (lag = pivot length) read with
-//   lookahead_off; a pivot appears only after its confirmation bar.
+// - Every request.security element is offset [1] with lookahead_on,
+//   the documented non-repainting pattern: only the last confirmed
+//   higher-timeframe bar is read, on historical and realtime bars alike.
 // - PDH/PDL and PWH/PWL are the previous completed day/week.
 // - Session High/Low is the previous completed UTC session
 //   (00-08, 08-16, 16-24 UTC), tracked on chart bars.
@@ -27,12 +28,14 @@
 //   of its typical price. It is not tick-level volume profile.
 // - Break, retest and sweep labels fire on bar close only.
 //
-// Free-plan design: calc_bars_count=1200, five request.security calls
-// (15m, 1H, 4H, 1D, 1W tuples), at most 30 boxes / 20 labels / 5 lines,
-// profile bins computed on the last bar only, compact 2x5 table.
-// On M15, 1200 bars cover about 12.5 days; on M5 about 4 days; on M1
-// about 20 hours. Older local history is intentionally truncated.
-indicator("C22 Levels Map v1", shorttitle="C22 Levels v1", overlay=true, max_boxes_count=30, max_labels_count=20, max_lines_count=5, calc_bars_count=1200)
+// Free-plan design: calc_bars_count=1600, five request.security calls
+// (15m, 1H, 4H, 1D, 1W tuples, each with its own calc_bars_count cap),
+// at most 14 boxes / 20 labels / 5 lines in total (zone labels plus
+// event labels never exceed the 20-label cap), profile and zone drawing
+// on the last bar only and throttled to once per 30s on realtime ticks,
+// compact 2x5 table. On M1, 1600 bars cover about 26.7 hours, enough
+// for the daily VWAP anchor and the previous UTC session.
+indicator("C22 Levels Map v1", shorttitle="C22 Levels v1", overlay=true, max_boxes_count=14, max_labels_count=20, max_lines_count=5, calc_bars_count=1600)
 
 // ── Inputs ───────────────────────────────────────────────────────────
 grpMain = "1 · Zones"
@@ -43,9 +46,9 @@ showProfile = input.bool(true, "Approx POC / VAH / VAL zones", group=grpMain)
 showVwap    = input.bool(true, "Daily VWAP zone", group=grpMain)
 showPools   = input.bool(true, "Equal H/L liquidity pools", group=grpMain)
 showSd      = input.bool(true, "Supply / demand zones", group=grpMain)
-minScore    = input.float(3.0, "Minimum confluence score 0-10", group=grpMain, minval=0.0, maxval=10.0, step=0.5, tooltip="Zones below this score are hidden. Raise to declutter; 5-6 keeps only strong overlaps.")
-maxZones    = input.int(12, "Maximum zones drawn", group=grpMain, minval=4, maxval=24)
-maxDistPct  = input.float(6.0, "Maximum distance from price %", group=grpMain, minval=1.0, maxval=20.0, step=0.5)
+minScore    = input.float(4.0, "Minimum confluence score 0-10", group=grpMain, minval=0.0, maxval=10.0, step=0.5, tooltip="Zones below this score are hidden. Raise to declutter; 5-6 keeps only strong overlaps.")
+maxZones    = input.int(8, "Maximum zones drawn", group=grpMain, minval=4, maxval=14, tooltip="Zone labels plus 6 event labels stay within the 20-label cap.")
+maxDistPct  = input.float(5.0, "Maximum distance from price %", group=grpMain, minval=1.0, maxval=20.0, step=0.5)
 zoneAtrMult = input.float(0.15, "Zone half-width x ATR(14)", group=grpMain, minval=0.05, maxval=0.5, step=0.05)
 grpEvt = "2 · Events"
 showEvents  = input.bool(true, "Break / retest / sweep labels", group=grpEvt)
@@ -54,7 +57,7 @@ grpProf = "3 · Profile (approx)"
 profBars    = input.int(240, "Profile bars (completed)", group=grpProf, minval=60, maxval=600, step=20)
 grpDisp = "4 · Display"
 showTable   = input.bool(true, "Show compact table", group=grpDisp)
-tablePos    = input.string("Top right", "Table position", group=grpDisp, options=["Top right", "Top left", "Bottom right", "Bottom left"])
+tablePos    = input.string("Bottom right", "Table position", group=grpDisp, options=["Top right", "Top left", "Bottom right", "Bottom left"])
 
 // ── Helpers ──────────────────────────────────────────────────────────
 fp(x) => na(x) ? "—" : str.tostring(x, format.mintick)
@@ -67,11 +70,11 @@ tolPct = math.max(halfW / close * 100.0, 0.05)
 // ── MTF confirmed pivots + previous day/week (5 requests) ───────────
 // Pivot expression runs on the requested timeframe; the value is the
 // last confirmed pivot price on that timeframe.
-[p15h, p15l] = request.security(syminfo.tickerid, "15", [ta.valuewhen(not na(ta.pivothigh(5, 5)), high[5], 0), ta.valuewhen(not na(ta.pivotlow(5, 5)), low[5], 0)], lookahead=barmerge.lookahead_off)
-[p1h, p1l]   = request.security(syminfo.tickerid, "60", [ta.valuewhen(not na(ta.pivothigh(5, 5)), high[5], 0), ta.valuewhen(not na(ta.pivotlow(5, 5)), low[5], 0)], lookahead=barmerge.lookahead_off)
-[p4h, p4l]   = request.security(syminfo.tickerid, "240", [ta.valuewhen(not na(ta.pivothigh(5, 5)), high[5], 0), ta.valuewhen(not na(ta.pivotlow(5, 5)), low[5], 0)], lookahead=barmerge.lookahead_off)
-[pdh, pdl, p1dh, p1dl] = request.security(syminfo.tickerid, "D", [high[1], low[1], ta.valuewhen(not na(ta.pivothigh(3, 3)), high[3], 0), ta.valuewhen(not na(ta.pivotlow(3, 3)), low[3], 0)], lookahead=barmerge.lookahead_off)
-[pwh, pwl]   = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_off)
+[p15h, p15l] = request.security(syminfo.tickerid, "15", [ta.valuewhen(not na(ta.pivothigh(5, 5)), high[5], 0)[1], ta.valuewhen(not na(ta.pivotlow(5, 5)), low[5], 0)[1]], lookahead=barmerge.lookahead_on, calc_bars_count=300)
+[p1h, p1l]   = request.security(syminfo.tickerid, "60", [ta.valuewhen(not na(ta.pivothigh(5, 5)), high[5], 0)[1], ta.valuewhen(not na(ta.pivotlow(5, 5)), low[5], 0)[1]], lookahead=barmerge.lookahead_on, calc_bars_count=300)
+[p4h, p4l]   = request.security(syminfo.tickerid, "240", [ta.valuewhen(not na(ta.pivothigh(5, 5)), high[5], 0)[1], ta.valuewhen(not na(ta.pivotlow(5, 5)), low[5], 0)[1]], lookahead=barmerge.lookahead_on, calc_bars_count=300)
+[pdh, pdl, p1dh, p1dl] = request.security(syminfo.tickerid, "D", [high[1], low[1], ta.valuewhen(not na(ta.pivothigh(3, 3)), high[3], 0)[1], ta.valuewhen(not na(ta.pivotlow(3, 3)), low[3], 0)[1]], lookahead=barmerge.lookahead_on, calc_bars_count=90)
+[pwh, pwl]   = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on, calc_bars_count=30)
 
 // ── Previous completed UTC session H/L (chart bars, no request) ─────
 utcHour = hour(time, "UTC")
@@ -82,7 +85,7 @@ var float prevSessH = na
 var float prevSessL = na
 var int curSessId = na
 var int curSessDay = na
-utcDay = dayofmonth(time, "UTC")
+utcDay = int(math.floor(time / 86400000))
 if na(curSessId) or sessId != curSessId or utcDay != curSessDay
     if not na(curSessId)
         prevSessH := curSessH
@@ -96,7 +99,7 @@ else
     curSessL := math.min(curSessL, low)
 
 // ── Daily VWAP (chart contract volume) ───────────────────────────────
-vwapDay = ta.vwap(hlc3)
+vwapDay = ta.vwap(hlc3, timeframe.change("1D"))
 
 // ── Equal highs/lows pools from confirmed chart pivots ──────────────
 var float[] pivH = array.new_float()
@@ -135,8 +138,16 @@ poolRange(arr) =>
                 lo := mn
                 hi := mx
     [cnt >= 2 ? lo : na, cnt >= 2 ? hi : na, cnt]
-[poolHLo, poolHHi, poolHCnt] = poolRange(pivH)
-[poolLLo, poolLHi, poolLCnt] = poolRange(pivL)
+var float poolHLo = na
+var float poolHHi = na
+var int poolHCnt = 0
+var float poolLLo = na
+var float poolLHi = na
+var int poolLCnt = 0
+if not na(ph) or barstate.islast
+    [poolHLo, poolHHi, poolHCnt] := poolRange(pivH)
+if not na(pl) or barstate.islast
+    [poolLLo, poolLHi, poolLCnt] := poolRange(pivL)
 
 // ── Supply / demand: last displacement base zone ─────────────────────
 var float supLo = na
@@ -144,7 +155,7 @@ var float supHi = na
 var float demLo = na
 var float demHi = na
 body = math.abs(close - open)
-if not na(atr14) and body > atr14 * 1.2
+if barstate.isconfirmed and not na(atr14) and body > atr14 * 1.2
     if close > open
         demLo := math.min(low[1], open)
         demHi := math.max(high[1], open)
@@ -152,18 +163,22 @@ if not na(atr14) and body > atr14 * 1.2
         supLo := math.min(low[1], open)
         supHi := math.max(high[1], open)
 
+// ── Last-bar draw gate: throttle realtime tick redraws ──────────────
+var int lastDrawMs = na
+shouldDraw = barstate.islast and (not barstate.isrealtime or na(lastDrawMs) or timenow - lastDrawMs >= 30000)
+
 // ── Approximate volume profile, last bar only ────────────────────────
 var float pocPx = na
 var float vahPx = na
 var float valPx = na
-if barstate.islast and showProfile
-    nb = math.min(profBars, bar_index)
+if shouldDraw and showProfile
+    nb = math.max(1, math.min(profBars, bar_index))
     float mn = na
     float mx = na
     for i = 1 to nb
         mn := na(mn) ? low[i] : math.min(mn, low[i])
         mx := na(mx) ? high[i] : math.max(mx, high[i])
-    if not na(mn) and mx > mn
+    if not na(mn) and mx > mn and bar_index >= 1
         bins = 24
         binW = (mx - mn) / bins
         vols = array.new_float(bins, 0.0)
@@ -191,9 +206,14 @@ if barstate.islast and showProfile
             else
                 loIdx -= 1
                 accV += math.max(vDn, 0.0)
-        pocPx := mn + (pocIdx + 0.5) * binW
-        vahPx := mn + (hiIdx + 1) * binW
-        valPx := mn + loIdx * binW
+        if totV > 0
+            pocPx := mn + (pocIdx + 0.5) * binW
+            vahPx := mn + (hiIdx + 1) * binW
+            valPx := mn + loIdx * binW
+        else
+            pocPx := na
+            vahPx := na
+            valPx := na
 
 // ── Candidate zones, confluence score, dedupe, draw (last bar) ──────
 var box[] drawnBoxes = array.new_box()
@@ -210,7 +230,8 @@ addCand(loArr, hiArr, wArr, nameArr, lo, hi, w, name) =>
         array.push(wArr, w)
         array.push(nameArr, name)
 
-if barstate.islast
+if shouldDraw
+    lastDrawMs := timenow
     loArr = array.new_float()
     hiArr = array.new_float()
     wArr = array.new_float()
@@ -246,31 +267,6 @@ if barstate.islast
         addCand(loArr, hiArr, wArr, nameArr, demLo, demHi, 2.0, "Demand")
 
     n = array.size(loArr)
-    scoreArr = array.new_float(n, 0.0)
-    tagArr = array.new_string(n, "")
-    for i = 0 to n - 1
-        float sc = 0.0
-        string tags = ""
-        for j = 0 to n - 1
-            overlap = array.get(loArr, j) <= array.get(hiArr, i) and array.get(hiArr, j) >= array.get(loArr, i)
-            if overlap
-                sc += array.get(wArr, j)
-                tags := tags == "" ? array.get(nameArr, j) : tags + "+" + array.get(nameArr, j)
-        array.set(scoreArr, i, math.min(sc, 10.0))
-        array.set(tagArr, i, tags)
-
-    // Sort indices by score descending (n <= 23, bubble sort is fine).
-    idxArr = array.new_int()
-    for i = 0 to n - 1
-        array.push(idxArr, i)
-    if n > 1
-        for a = 0 to n - 2
-            for b = 0 to n - 2 - a
-                if array.get(scoreArr, array.get(idxArr, b)) < array.get(scoreArr, array.get(idxArr, b + 1))
-                    tmp = array.get(idxArr, b)
-                    array.set(idxArr, b, array.get(idxArr, b + 1))
-                    array.set(idxArr, b + 1, tmp)
-
     while array.size(drawnBoxes) > 0
         box.delete(array.pop(drawnBoxes))
     while array.size(drawnLabels) > 0
@@ -279,49 +275,82 @@ if barstate.islast
     nearBelow := na
     nearAboveScore := na
     nearBelowScore := na
-    int drawn = 0
-    drawnLo = array.new_float()
-    drawnHi = array.new_float()
-    for k = 0 to n - 1
-        i = array.get(idxArr, k)
-        lo = array.get(loArr, i)
-        hi = array.get(hiArr, i)
-        mid = (lo + hi) / 2.0
-        sc = array.get(scoreArr, i)
-        distPct = math.abs(mid / close - 1.0) * 100.0
-        bool dup = false
-        if array.size(drawnLo) > 0
-            for d = 0 to array.size(drawnLo) - 1
-                if lo <= array.get(drawnHi, d) and hi >= array.get(drawnLo, d)
-                    dup := true
-        if sc >= minScore and distPct <= maxDistPct and not dup and drawn < maxZones
-            above = mid > close
-            strong = sc >= 8.0
-            bg = above ? color.new(#F23646, strong ? 72 : 86) : color.new(#089981, strong ? 72 : 86)
-            bd = above ? color.new(#F23646, 25) : color.new(#089981, 25)
-            bx = box.new(bar_index - 30, hi, bar_index + 15, lo, xloc=xloc.bar_index, extend=extend.right, border_color=bd, bgcolor=bg)
-            array.push(drawnBoxes, bx)
-            lb = label.new(bar_index + 15, mid, text=array.get(tagArr, i) + " · " + f1(sc) + "/10\n" + fp(lo) + " – " + fp(hi), style=label.style_label_left, color=color.new(#111827, 15), textcolor=color.white, size=size.small)
-            array.push(drawnLabels, lb)
-            array.push(drawnLo, lo)
-            array.push(drawnHi, hi)
-            drawn += 1
-            if above and (na(nearAbove) or mid < nearAbove)
-                nearAbove := mid
-                nearAboveScore := sc
-            if not above and (na(nearBelow) or mid > nearBelow)
-                nearBelow := mid
-                nearBelowScore := sc
+    if n > 0
+        scoreArr = array.new_float(n, 0.0)
+        tagArr = array.new_string(n, "")
+        for i = 0 to n - 1
+            float sc = 0.0
+            string tags = ""
+            for j = 0 to n - 1
+                overlap = array.get(loArr, j) <= array.get(hiArr, i) and array.get(hiArr, j) >= array.get(loArr, i)
+                if overlap
+                    sc += array.get(wArr, j)
+                    tags := tags == "" ? array.get(nameArr, j) : tags + "+" + array.get(nameArr, j)
+            array.set(scoreArr, i, math.min(sc, 10.0))
+            array.set(tagArr, i, tags)
+
+        // Sort indices by score descending (n <= 23, bubble sort is fine).
+        idxArr = array.new_int()
+        for i = 0 to n - 1
+            array.push(idxArr, i)
+        if n > 1
+            for a = 0 to n - 2
+                for b = 0 to n - 2 - a
+                    if array.get(scoreArr, array.get(idxArr, b)) < array.get(scoreArr, array.get(idxArr, b + 1))
+                        tmp = array.get(idxArr, b)
+                        array.set(idxArr, b, array.get(idxArr, b + 1))
+                        array.set(idxArr, b + 1, tmp)
+
+        int drawn = 0
+        drawnLo = array.new_float()
+        drawnHi = array.new_float()
+        for k = 0 to n - 1
+            i = array.get(idxArr, k)
+            lo = array.get(loArr, i)
+            hi = array.get(hiArr, i)
+            mid = (lo + hi) / 2.0
+            sc = array.get(scoreArr, i)
+            distPct = lo > close ? (lo / close - 1.0) * 100.0 : hi < close ? (1.0 - hi / close) * 100.0 : 0.0
+            float uLo = lo
+            float uHi = hi
+            for j = 0 to n - 1
+                if array.get(loArr, j) <= hi and array.get(hiArr, j) >= lo
+                    uLo := math.min(uLo, array.get(loArr, j))
+                    uHi := math.max(uHi, array.get(hiArr, j))
+            bool dup = false
+            if array.size(drawnLo) > 0
+                for d = 0 to array.size(drawnLo) - 1
+                    if uLo <= array.get(drawnHi, d) and uHi >= array.get(drawnLo, d)
+                        dup := true
+            if sc >= minScore and distPct <= maxDistPct and not dup and drawn < maxZones
+                above = mid > close
+                strong = sc >= 8.0
+                bg = above ? color.new(#F23646, strong ? 76 : 90) : color.new(#089981, strong ? 76 : 90)
+                bd = above ? color.new(#F23646, strong ? 30 : 60) : color.new(#089981, strong ? 30 : 60)
+                bx = box.new(math.max(bar_index - 30, 0), uHi, bar_index + 15, uLo, xloc=xloc.bar_index, extend=extend.right, border_color=bd, bgcolor=bg)
+                array.push(drawnBoxes, bx)
+                lb = label.new(bar_index + 15, (uLo + uHi) / 2.0, text=array.get(tagArr, i) + " · " + f1(sc) + "/10\n" + fp(uLo) + " – " + fp(uHi), style=label.style_label_left, color=color.new(#111827, 20), textcolor=color.white, size=size.tiny)
+                array.push(drawnLabels, lb)
+                array.push(drawnLo, uLo)
+                array.push(drawnHi, uHi)
+                drawn += 1
+                if above and (na(nearAbove) or mid < nearAbove)
+                    nearAbove := mid
+                    nearAboveScore := sc
+                if not above and (na(nearBelow) or mid > nearBelow)
+                    nearBelow := mid
+                    nearBelowScore := sc
 
 // ── Break / retest / sweep events on bar close ───────────────────────
 var float brokenLvl = na
 var int brokenDir = 0
+var int brokenBar = na
 var label[] evtLabels = array.new_label()
 addEvt(txt, col) =>
     if showEvents
         lb = label.new(bar_index, high, text=txt, style=label.style_label_down, color=col, textcolor=color.white, size=size.small)
         array.push(evtLabels, lb)
-        while array.size(evtLabels) > 10
+        while array.size(evtLabels) > 6
             label.delete(array.shift(evtLabels))
     if useAlerts
         alert("C22 Levels " + syminfo.ticker + " " + txt + " @ " + fp(close), alert.freq_once_per_bar_close)
@@ -334,17 +363,19 @@ if barstate.isconfirmed
     if showPrev and not na(pdh) and ta.crossover(close, pdh)
         brokenLvl := pdh
         brokenDir := 1
+        brokenBar := bar_index
         addEvt("BREAK PDH", color.new(#089981, 0))
     if showPrev and not na(pdl) and ta.crossunder(close, pdl)
         brokenLvl := pdl
         brokenDir := -1
+        brokenBar := bar_index
         addEvt("BREAK PDL", color.new(#F23646, 0))
-    if not na(brokenLvl) and brokenDir == 1 and low <= brokenLvl + halfW and close > brokenLvl
-        addEvt("RETEST", color.new(#2563EB, 0))
+    if not na(brokenLvl) and brokenDir == 1 and bar_index > brokenBar and low <= brokenLvl + halfW and close > brokenLvl
+        addEvt("RETEST", color.new(#2962FF, 0))
         brokenLvl := na
         brokenDir := 0
-    if not na(brokenLvl) and brokenDir == -1 and high >= brokenLvl - halfW and close < brokenLvl
-        addEvt("RETEST", color.new(#2563EB, 0))
+    if not na(brokenLvl) and brokenDir == -1 and bar_index > brokenBar and high >= brokenLvl - halfW and close < brokenLvl
+        addEvt("RETEST", color.new(#2962FF, 0))
         brokenLvl := na
         brokenDir := 0
 
