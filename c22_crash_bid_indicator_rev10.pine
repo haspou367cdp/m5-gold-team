@@ -5,6 +5,8 @@
 // fill price = bid; TP = fill x 1.02; time exit at the open of the first
 // bar at/after fill + 4h; one position; NO stop loss in frozen C22.
 // The -2% line is the separate virtual-ledger shadow stop, display only.
+// Both lines carry a tiny end label with price (green TP, red shadow);
+// the shadow label states in plain words that it is NOT a stop loss.
 //
 // Free-plan design: calc_bars_count=1500, zero request.security calls,
 // manual LBank difference only, no BTC-regime request, no 60/240-bar
@@ -48,7 +50,7 @@ slipPctSide      = input.float(0.05, "Slippage % per side — locked scenario", 
 showZone   = input.bool(true, "Show current bid zone", group="4 · Display")
 showLines  = input.bool(true, "Show TP and shadow-stop lines", group="4 · Display")
 showLabels = input.bool(true, "Show fill / exit labels", group="4 · Display")
-maxLabels  = input.int(6, "Maximum labels kept", group="4 · Display", minval=5, maxval=20, tooltip="Lower is lighter. Oldest labels are deleted explicitly.")
+maxLabels  = input.int(6, "Maximum event labels kept", group="4 · Display", minval=5, maxval=18, tooltip="Lower is lighter. Oldest labels are deleted explicitly. Two of the 20 label slots are reserved for the TP/shadow end labels.")
 showTable  = input.bool(true, "Show compact status table", group="4 · Display")
 tablePos   = input.string("Top right", "Table position", group="4 · Display", options=["Top right", "Top left", "Bottom right", "Bottom left"])
 
@@ -231,6 +233,34 @@ if isM1
 plot(showLines and isM1 and inPos ? tpPx : na, title="TP +2%", color=color.new(#089981, 0), style=plot.style_linebr, linewidth=2)
 plot(showLines and isM1 and inPos ? fillPx * 0.98 : na, title="Shadow stop -2% (display only)", color=color.new(#F23646, 0), style=plot.style_linebr, linewidth=1)
 plot(isM1 and not inPos ? bidPx : na, title="Resting bid", color=color.new(#2962FF, 0), style=plot.style_linebr, linewidth=2)
+
+// Tiny end labels on the TP / shadow lines, price included, so the two
+// lines are identifiable at a glance on mobile. Reusable labels: created
+// once and moved on the last bar, deleted when the position closes, so
+// there is no per-tick label churn and no historical clutter. The shadow
+// label says explicitly that it is not a stop loss: frozen C22 has no SL.
+var label tpLabel = na
+var label shadowLabel = na
+if barstate.islast
+    if showLines and isM1 and inPos and not na(tpPx)
+        if na(tpLabel)
+            tpLabel := label.new(bar_index + 1, tpPx, text="TP +2% " + fp(tpPx), style=label.style_label_center, color=color.new(#089981, 0), textcolor=color.white, size=size.tiny)
+        else
+            label.set_xy(tpLabel, bar_index + 1, tpPx)
+            label.set_text(tpLabel, "TP +2% " + fp(tpPx))
+        shadowPx = fillPx * 0.98
+        if na(shadowLabel)
+            shadowLabel := label.new(bar_index + 1, shadowPx, text="سایه -2% — SL نیست " + fp(shadowPx), style=label.style_label_center, color=color.new(#F23646, 0), textcolor=color.white, size=size.tiny)
+        else
+            label.set_xy(shadowLabel, bar_index + 1, shadowPx)
+            label.set_text(shadowLabel, "سایه -2% — SL نیست " + fp(shadowPx))
+    else
+        if not na(tpLabel)
+            label.delete(tpLabel)
+            tpLabel := na
+        if not na(shadowLabel)
+            label.delete(shadowLabel)
+            shadowLabel := na
 
 var box bidZone = na
 if barstate.islast

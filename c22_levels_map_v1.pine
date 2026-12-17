@@ -4,7 +4,9 @@
 // rev10 (visible only on 1m) is the frozen event view. Together they use
 // the two indicator slots of the free plan; add no third indicator.
 //
-// Market scope: USDT perpetuals only, chart M1/M5/M15. Use the same
+// Market scope: USDT perpetuals only, chart M5/M15 and above. The map
+// hides itself completely below 5m (incl. 1m, where rev10 lives), so the
+// two indicators never stack on the 1m chart. Use the same
 // exchange and the same USDT perpetual contract that C22 trades; never
 // substitute spot or another venue. Volume is the chart contract volume.
 //
@@ -30,13 +32,13 @@
 //
 // Free-plan design: calc_bars_count=1600, five request.security calls
 // (15m, 1H, 4H, 1D, 1W tuples, each with its own calc_bars_count cap),
-// at most 8 boxes / 12 labels / 5 lines in total (8 zone labels plus
-// 3 event labels stay under the cap; PDH/PDL/POC get short dashed
-// reference lines near the last bar, no extra labels), profile and zone drawing
+// at most 8 boxes / 15 labels / 5 lines in total (8 zone labels, 1 VWAP
+// label, 3 PDH/PDL/POC~ end labels on their dashed reference lines and
+// 3 event labels stay under the cap), profile and zone drawing
 // on the last bar only, redrawn once per new bar (never per tick),
-// compact 2x5 table. On M1, 1600 bars cover about 26.7 hours, enough
+// compact 2x5 table. On M5, 1600 bars cover about 5.6 days, enough
 // for the daily VWAP anchor and the previous UTC session.
-indicator("C22 Levels Map v1", shorttitle="C22 Levels v1", overlay=true, max_boxes_count=8, max_labels_count=12, max_lines_count=5, calc_bars_count=1600)
+indicator("C22 Levels Map v1", shorttitle="C22 Levels v1", overlay=true, max_boxes_count=8, max_labels_count=15, max_lines_count=5, calc_bars_count=1600)
 
 // ── Inputs ───────────────────────────────────────────────────────────
 grpMain = "1 · Zones"
@@ -48,7 +50,7 @@ showVwap    = input.bool(true, "Daily VWAP zone", group=grpMain)
 showPools   = input.bool(true, "Equal H/L liquidity pools", group=grpMain)
 showSd      = input.bool(true, "Supply / demand zones", group=grpMain)
 minScore    = input.float(5.0, "Minimum confluence score 0-10", group=grpMain, minval=0.0, maxval=10.0, step=0.5, tooltip="Zones below this score are hidden. Raise to declutter; 5-6 keeps only strong overlaps.")
-maxZones    = input.int(8, "Maximum zones drawn", group=grpMain, minval=4, maxval=8, tooltip="Hard cap 8 narrow zones; plus 3 event labels.")
+maxZones    = input.int(8, "Maximum zones drawn", group=grpMain, minval=4, maxval=8, tooltip="Hard cap 8 narrow zones; 8 zone + VWAP + 3 reference + 3 event labels = 15 label cap.")
 maxDistPct  = input.float(5.0, "Maximum distance from price %", group=grpMain, minval=1.0, maxval=20.0, step=0.5)
 zoneAtrMult = input.float(0.15, "Zone half-width x ATR(14)", group=grpMain, minval=0.05, maxval=0.5, step=0.05)
 grpEvt = "2 · Events"
@@ -63,6 +65,14 @@ tablePos    = input.string("Bottom right", "Table position", group=grpDisp, opti
 // ── Helpers ──────────────────────────────────────────────────────────
 fp(x) => na(x) ? "—" : str.tostring(x, format.mintick)
 f1(x) => na(x) ? "—" : str.tostring(x, "#.#")
+
+// Complete hide below 5m (incl. 1m): no VWAP plot, zones, labels, dashed
+// lines, event labels, alerts or table, so rev10 owns the 1m chart alone.
+// Visible from 5m up. Calculations and the five requests still run (they
+// cannot be conditional in Pine); this gates display only. na seconds
+// (e.g. monthly charts) counts as visible.
+tfSec = timeframe.in_seconds()
+mapVisible = na(tfSec) or tfSec >= 300
 
 atr14 = ta.atr(14)
 // Half-width from the last CONFIRMED bar: tick-by-tick ATR/close moves
@@ -105,10 +115,10 @@ else
 vwapDay = ta.vwap(hlc3, timeframe.change("1D"))
 // VWAP must be findable at a glance: bright blue line plus a narrow
 // band, not only a table number or a zone tag.
-vwapHiPlot = plot(showVwap ? vwapDay + halfW : na, title="VWAP band top", color=color.new(#2962FF, 55), linewidth=1)
-vwapLoPlot = plot(showVwap ? vwapDay - halfW : na, title="VWAP band bottom", color=color.new(#2962FF, 55), linewidth=1)
+vwapHiPlot = plot(showVwap and mapVisible ? vwapDay + halfW : na, title="VWAP band top", color=color.new(#2962FF, 55), linewidth=1)
+vwapLoPlot = plot(showVwap and mapVisible ? vwapDay - halfW : na, title="VWAP band bottom", color=color.new(#2962FF, 55), linewidth=1)
 fill(vwapHiPlot, vwapLoPlot, color=color.new(#2962FF, 88), title="VWAP zone")
-plot(showVwap ? vwapDay : na, title="Daily VWAP", color=color.new(#2962FF, 0), linewidth=2)
+plot(showVwap and mapVisible ? vwapDay : na, title="Daily VWAP", color=color.new(#2962FF, 0), linewidth=2)
 var label vwapLabel = na
 
 // ── Equal highs/lows pools from confirmed chart pivots ──────────────
@@ -183,7 +193,7 @@ if barstate.isconfirmed and not na(atr14) and body > atr14 * 1.2
 var int lastDrawBar = na
 // Redraw once per new bar only. The old 30s tick redraw recomputed the
 // intersection core from moving VWAP/ATR, so boxes pulsed in size.
-shouldDraw = barstate.islast and (na(lastDrawBar) or bar_index != lastDrawBar)
+shouldDraw = mapVisible and barstate.islast and (na(lastDrawBar) or bar_index != lastDrawBar)
 
 // ── Approximate volume profile, last bar only ────────────────────────
 var float pocPx = na
@@ -237,13 +247,16 @@ if shouldDraw and showProfile
 var box[] drawnBoxes = array.new_box()
 var label[] drawnLabels = array.new_label()
 var line[] refLines = array.new_line()
+var label[] refLabels = array.new_label()
 
-// Short dashed reference line near the last bar (PDH/PDL/POC), only
-// within the distance cap and with no extra label: the table already
-// carries the numbers, the dash only marks the level on the chart.
-addRefLine(px, col, enabled) =>
+// Short dashed reference line near the last bar (PDH/PDL/POC~), only
+// within the distance cap, with a tiny end label in the line colour so
+// each dash is identifiable at a glance. Name only: the table already
+// carries the numbers, and a price here would clutter the mobile chart.
+addRefLine(px, col, enabled, txt) =>
     if enabled and not na(px) and math.abs(px / close - 1.0) * 100.0 <= maxDistPct
         array.push(refLines, line.new(math.max(bar_index - 12, 0), px, bar_index + 2, px, xloc=xloc.bar_index, color=col, style=line.style_dashed, width=1))
+        array.push(refLabels, label.new(bar_index + 2, px, text=txt, style=label.style_label_center, color=col, textcolor=color.white, size=size.tiny))
 var float nearAbove = na
 var float nearAboveScore = na
 var float nearBelow = na
@@ -270,9 +283,11 @@ if shouldDraw
         vwapLabel := label.new(bar_index, vwapDay, text="VWAP " + fp(vwapDay), style=label.style_label_center, color=color.new(#2962FF, 0), textcolor=color.white, size=size.tiny)
     while array.size(refLines) > 0
         line.delete(array.pop(refLines))
-    addRefLine(pdh, color.new(#787B86, 0), showPrev)
-    addRefLine(pdl, color.new(#787B86, 0), showPrev)
-    addRefLine(pocPx, color.new(#B7791F, 0), showProfile)
+    while array.size(refLabels) > 0
+        label.delete(array.pop(refLabels))
+    addRefLine(pdh, color.new(#787B86, 0), showPrev, "PDH")
+    addRefLine(pdl, color.new(#787B86, 0), showPrev, "PDL")
+    addRefLine(pocPx, color.new(#B7791F, 0), showProfile, "POC~")
     loArr = array.new_float()
     hiArr = array.new_float()
     wArr = array.new_float()
@@ -425,7 +440,7 @@ addEvt(txt, col, yPrice, up) =>
     if useAlerts
         alert("C22 Levels " + syminfo.ticker + " " + txt + " @ " + fp(close), alert.freq_once_per_bar_close)
 
-if barstate.isconfirmed
+if mapVisible and barstate.isconfirmed
     if showPools and not na(poolHHi) and high > poolHHi and close < poolHLo
         addEvt("SWEEP EQH", color.new(#B7791F, 0), high, true)
     if showPools and not na(poolLLo) and low < poolLLo and close > poolLHi
@@ -452,7 +467,7 @@ if barstate.isconfirmed
 // ── Compact table, last bar only ─────────────────────────────────────
 pos = tablePos == "Top left" ? position.top_left : tablePos == "Bottom right" ? position.bottom_right : tablePos == "Bottom left" ? position.bottom_left : position.top_right
 var table tbl = table.new(pos, 2, 5, bgcolor=color.new(#111827, 8), border_color=color.new(#475569, 25), border_width=1)
-if showTable and barstate.islast
+if showTable and mapVisible and barstate.islast
     cMain = color.new(#F8FAFC, 0)
     cDim = color.new(#CBD5E1, 0)
     table.cell(tbl, 0, 0, "C22 Levels v1", text_color=cMain, text_size=size.small)
