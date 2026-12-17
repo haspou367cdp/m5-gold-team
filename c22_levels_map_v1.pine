@@ -31,7 +31,8 @@
 // Free-plan design: calc_bars_count=1600, five request.security calls
 // (15m, 1H, 4H, 1D, 1W tuples, each with its own calc_bars_count cap),
 // at most 8 boxes / 12 labels / 5 lines in total (8 zone labels plus
-// 3 event labels stay under the cap), profile and zone drawing
+// 3 event labels stay under the cap; PDH/PDL/POC get short dashed
+// reference lines near the last bar, no extra labels), profile and zone drawing
 // on the last bar only, redrawn once per new bar (never per tick),
 // compact 2x5 table. On M1, 1600 bars cover about 26.7 hours, enough
 // for the daily VWAP anchor and the previous UTC session.
@@ -235,6 +236,14 @@ if shouldDraw and showProfile
 // ── Candidate zones, confluence score, dedupe, draw (last bar) ──────
 var box[] drawnBoxes = array.new_box()
 var label[] drawnLabels = array.new_label()
+var line[] refLines = array.new_line()
+
+// Short dashed reference line near the last bar (PDH/PDL/POC), only
+// within the distance cap and with no extra label: the table already
+// carries the numbers, the dash only marks the level on the chart.
+addRefLine(px, col, enabled) =>
+    if enabled and not na(px) and math.abs(px / close - 1.0) * 100.0 <= maxDistPct
+        array.push(refLines, line.new(math.max(bar_index - 12, 0), px, bar_index + 2, px, xloc=xloc.bar_index, color=col, style=line.style_dashed, width=1))
 var float nearAbove = na
 var float nearAboveScore = na
 var float nearBelow = na
@@ -259,6 +268,11 @@ if shouldDraw
         vwapLabel := na
     if showVwap and not na(vwapDay)
         vwapLabel := label.new(bar_index, vwapDay, text="VWAP " + fp(vwapDay), style=label.style_label_center, color=color.new(#2962FF, 0), textcolor=color.white, size=size.tiny)
+    while array.size(refLines) > 0
+        line.delete(array.pop(refLines))
+    addRefLine(pdh, color.new(#787B86, 0), showPrev)
+    addRefLine(pdl, color.new(#787B86, 0), showPrev)
+    addRefLine(pocPx, color.new(#B7791F, 0), showProfile)
     loArr = array.new_float()
     hiArr = array.new_float()
     wArr = array.new_float()
@@ -394,14 +408,16 @@ var float brokenLvl = na
 var int brokenDir = 0
 var int brokenBar = na
 var label[] evtLabels = array.new_label()
-var int lastEvtBar = na
+// Single-element array holder: a Pine function cannot reassign a
+// global var (CE10088), but it can mutate an array element.
+var int[] lastEvtBar = array.new_int(1, na)
 addEvt(txt, col, yPrice, up) =>
     // Label is CENTERED on the event candle tip (high for up events,
     // low for down events): the text box itself sits on the candle,
     // with no arrow gap that made it look detached on mobile.
     // At most 3 tiny labels, at least 8 bars apart: no clutter.
-    if showEvents and (na(lastEvtBar) or bar_index - lastEvtBar >= 8)
-        lastEvtBar := bar_index
+    if showEvents and (na(array.get(lastEvtBar, 0)) or bar_index - array.get(lastEvtBar, 0) >= 8)
+        array.set(lastEvtBar, 0, bar_index)
         lb = label.new(bar_index, yPrice, text=txt, style=label.style_label_center, color=col, textcolor=color.white, size=size.tiny)
         array.push(evtLabels, lb)
         while array.size(evtLabels) > 3
