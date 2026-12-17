@@ -145,9 +145,15 @@ var float poolLLo = na
 var float poolLHi = na
 var int poolLCnt = 0
 if not na(ph) or barstate.islast
-    [poolHLo, poolHHi, poolHCnt] := poolRange(pivH)
+    [tmpHLo, tmpHHi, tmpHCnt] = poolRange(pivH)
+    poolHLo := tmpHLo
+    poolHHi := tmpHHi
+    poolHCnt := tmpHCnt
 if not na(pl) or barstate.islast
-    [poolLLo, poolLHi, poolLCnt] := poolRange(pivL)
+    [tmpLLo, tmpLHi, tmpLCnt] = poolRange(pivL)
+    poolLLo := tmpLLo
+    poolLHi := tmpLHi
+    poolLCnt := tmpLCnt
 
 // ── Supply / demand: last displacement base zone ─────────────────────
 var float supLo = na
