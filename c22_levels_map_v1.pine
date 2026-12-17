@@ -30,12 +30,12 @@
 //
 // Free-plan design: calc_bars_count=1600, five request.security calls
 // (15m, 1H, 4H, 1D, 1W tuples, each with its own calc_bars_count cap),
-// at most 14 boxes / 20 labels / 5 lines in total (zone labels plus
-// event labels never exceed the 20-label cap), profile and zone drawing
-// on the last bar only and throttled to once per 30s on realtime ticks,
+// at most 8 boxes / 12 labels / 5 lines in total (8 zone labels plus
+// 3 event labels stay under the cap), profile and zone drawing
+// on the last bar only, redrawn once per new bar (never per tick),
 // compact 2x5 table. On M1, 1600 bars cover about 26.7 hours, enough
 // for the daily VWAP anchor and the previous UTC session.
-indicator("C22 Levels Map v1", shorttitle="C22 Levels v1", overlay=true, max_boxes_count=14, max_labels_count=20, max_lines_count=5, calc_bars_count=1600)
+indicator("C22 Levels Map v1", shorttitle="C22 Levels v1", overlay=true, max_boxes_count=8, max_labels_count=12, max_lines_count=5, calc_bars_count=1600)
 
 // ── Inputs ───────────────────────────────────────────────────────────
 grpMain = "1 · Zones"
@@ -46,8 +46,8 @@ showProfile = input.bool(true, "Approx POC / VAH / VAL zones", group=grpMain)
 showVwap    = input.bool(true, "Daily VWAP zone", group=grpMain)
 showPools   = input.bool(true, "Equal H/L liquidity pools", group=grpMain)
 showSd      = input.bool(true, "Supply / demand zones", group=grpMain)
-minScore    = input.float(4.0, "Minimum confluence score 0-10", group=grpMain, minval=0.0, maxval=10.0, step=0.5, tooltip="Zones below this score are hidden. Raise to declutter; 5-6 keeps only strong overlaps.")
-maxZones    = input.int(8, "Maximum zones drawn", group=grpMain, minval=4, maxval=14, tooltip="Zone labels plus 6 event labels stay within the 20-label cap.")
+minScore    = input.float(5.0, "Minimum confluence score 0-10", group=grpMain, minval=0.0, maxval=10.0, step=0.5, tooltip="Zones below this score are hidden. Raise to declutter; 5-6 keeps only strong overlaps.")
+maxZones    = input.int(8, "Maximum zones drawn", group=grpMain, minval=4, maxval=8, tooltip="Hard cap 8 narrow zones; plus 3 event labels.")
 maxDistPct  = input.float(5.0, "Maximum distance from price %", group=grpMain, minval=1.0, maxval=20.0, step=0.5)
 zoneAtrMult = input.float(0.15, "Zone half-width x ATR(14)", group=grpMain, minval=0.05, maxval=0.5, step=0.05)
 grpEvt = "2 · Events"
@@ -64,7 +64,9 @@ fp(x) => na(x) ? "—" : str.tostring(x, format.mintick)
 f1(x) => na(x) ? "—" : str.tostring(x, "#.#")
 
 atr14 = ta.atr(14)
-halfW = math.max(nz(atr14) * zoneAtrMult, close * 0.0005)
+// Half-width from the last CONFIRMED bar: tick-by-tick ATR/close moves
+// must not make zone boxes grow and shrink inside a bar.
+halfW = math.max(nz(atr14[1], nz(atr14)) * zoneAtrMult, nz(close[1], close) * 0.0005)
 tolPct = math.max(halfW / close * 100.0, 0.05)
 
 // ── MTF confirmed pivots + previous day/week (5 requests) ───────────
@@ -100,6 +102,13 @@ else
 
 // ── Daily VWAP (chart contract volume) ───────────────────────────────
 vwapDay = ta.vwap(hlc3, timeframe.change("1D"))
+// VWAP must be findable at a glance: bright blue line plus a narrow
+// band, not only a table number or a zone tag.
+vwapHiPlot = plot(showVwap ? vwapDay + halfW : na, title="VWAP band top", color=color.new(#2962FF, 55), linewidth=1)
+vwapLoPlot = plot(showVwap ? vwapDay - halfW : na, title="VWAP band bottom", color=color.new(#2962FF, 55), linewidth=1)
+fill(vwapHiPlot, vwapLoPlot, color=color.new(#2962FF, 88), title="VWAP zone")
+plot(showVwap ? vwapDay : na, title="Daily VWAP", color=color.new(#2962FF, 0), linewidth=2)
+var label vwapLabel = na
 
 // ── Equal highs/lows pools from confirmed chart pivots ──────────────
 var float[] pivH = array.new_float()
@@ -170,8 +179,10 @@ if barstate.isconfirmed and not na(atr14) and body > atr14 * 1.2
         supHi := math.max(high[1], open)
 
 // ── Last-bar draw gate: throttle realtime tick redraws ──────────────
-var int lastDrawMs = na
-shouldDraw = barstate.islast and (not barstate.isrealtime or na(lastDrawMs) or timenow - lastDrawMs >= 30000)
+var int lastDrawBar = na
+// Redraw once per new bar only. The old 30s tick redraw recomputed the
+// intersection core from moving VWAP/ATR, so boxes pulsed in size.
+shouldDraw = barstate.islast and (na(lastDrawBar) or bar_index != lastDrawBar)
 
 // ── Approximate volume profile, last bar only ────────────────────────
 var float pocPx = na
@@ -228,16 +239,26 @@ var float nearAbove = na
 var float nearAboveScore = na
 var float nearBelow = na
 var float nearBelowScore = na
+var int drawnCount = 0
 
 addCand(loArr, hiArr, wArr, nameArr, lo, hi, w, name) =>
     if not na(lo) and not na(hi) and hi >= lo
-        array.push(loArr, lo)
-        array.push(hiArr, hi)
+        // Cap raw wide ranges (supply/demand base, pools) so one wide
+        // candidate can never paint a giant box: at most 0.8% of price.
+        midC = (lo + hi) / 2.0
+        halfCap = math.min((hi - lo) / 2.0, math.max(halfW * 2.0, close * 0.004))
+        array.push(loArr, midC - halfCap)
+        array.push(hiArr, midC + halfCap)
         array.push(wArr, w)
         array.push(nameArr, name)
 
 if shouldDraw
-    lastDrawMs := timenow
+    lastDrawBar := bar_index
+    if not na(vwapLabel)
+        label.delete(vwapLabel)
+        vwapLabel := na
+    if showVwap and not na(vwapDay)
+        vwapLabel := label.new(bar_index, vwapDay, text="VWAP " + fp(vwapDay), style=label.style_label_center, color=color.new(#2962FF, 0), textcolor=color.white, size=size.tiny)
     loArr = array.new_float()
     hiArr = array.new_float()
     wArr = array.new_float()
@@ -287,11 +308,14 @@ if shouldDraw
         for i = 0 to n - 1
             float sc = 0.0
             string tags = ""
+            int tagCnt = 0
             for j = 0 to n - 1
                 overlap = array.get(loArr, j) <= array.get(hiArr, i) and array.get(hiArr, j) >= array.get(loArr, i)
                 if overlap
                     sc += array.get(wArr, j)
-                    tags := tags == "" ? array.get(nameArr, j) : tags + "+" + array.get(nameArr, j)
+                    if tagCnt < 4
+                        tags := tags == "" ? array.get(nameArr, j) : tags + "+" + array.get(nameArr, j)
+                        tagCnt += 1
             array.set(scoreArr, i, math.min(sc, 10.0))
             array.set(tagArr, i, tags)
 
@@ -308,6 +332,7 @@ if shouldDraw
                         array.set(idxArr, b + 1, tmp)
 
         int drawn = 0
+        drawnCount := 0
         drawnLo = array.new_float()
         drawnHi = array.new_float()
         for k = 0 to n - 1
@@ -317,12 +342,27 @@ if shouldDraw
             mid = (lo + hi) / 2.0
             sc = array.get(scoreArr, i)
             distPct = lo > close ? (lo / close - 1.0) * 100.0 : hi < close ? (1.0 - hi / close) * 100.0 : 0.0
-            float uLo = lo
-            float uHi = hi
+            // Confluence core = INTERSECTION of overlapping zones, never
+            // their union: the union chained wide supply/demand ranges
+            // into one giant box. Fall back to the candidate itself when
+            // the intersection is empty, then cap total width at 0.8%.
+            float cLo = lo
+            float cHi = hi
             for j = 0 to n - 1
                 if array.get(loArr, j) <= hi and array.get(hiArr, j) >= lo
-                    uLo := math.min(uLo, array.get(loArr, j))
-                    uHi := math.max(uHi, array.get(hiArr, j))
+                    cLo := math.max(cLo, array.get(loArr, j))
+                    cHi := math.min(cHi, array.get(hiArr, j))
+            float uLo = cHi >= cLo ? cLo - halfW * 0.5 : lo
+            float uHi = cHi >= cLo ? cHi + halfW * 0.5 : hi
+            if uHi - uLo > close * 0.008
+                midU = (uLo + uHi) / 2.0
+                uLo := midU - close * 0.004
+                uHi := midU + close * 0.004
+            // Quantize edges to a 0.1%-of-price grid: small VWAP/ATR
+            // drift between bars cannot visibly resize the box.
+            grid = close * 0.001
+            uLo := math.floor(uLo / grid) * grid
+            uHi := math.ceil(uHi / grid) * grid
             bool dup = false
             if array.size(drawnLo) > 0
                 for d = 0 to array.size(drawnLo) - 1
@@ -333,18 +373,20 @@ if shouldDraw
                 strong = sc >= 8.0
                 bg = above ? color.new(#F23646, strong ? 76 : 90) : color.new(#089981, strong ? 76 : 90)
                 bd = above ? color.new(#F23646, strong ? 30 : 60) : color.new(#089981, strong ? 30 : 60)
-                bx = box.new(math.max(bar_index - 30, 0), uHi, bar_index + 15, uLo, xloc=xloc.bar_index, extend=extend.right, border_color=bd, bgcolor=bg)
+                bx = box.new(math.max(bar_index - 12, 0), uHi, bar_index + 2, uLo, xloc=xloc.bar_index, border_color=bd, bgcolor=bg)
                 array.push(drawnBoxes, bx)
-                lb = label.new(bar_index + 15, (uLo + uHi) / 2.0, text=array.get(tagArr, i) + " · " + f1(sc) + "/10\n" + fp(uLo) + " – " + fp(uHi), style=label.style_label_left, color=color.new(#111827, 20), textcolor=color.white, size=size.tiny)
+                lb = label.new(bar_index - 5, (uLo + uHi) / 2.0, text=array.get(tagArr, i) + " · " + f1(sc) + "/10\n" + fp(uLo) + " – " + fp(uHi), style=label.style_label_center, color=color.new(#111827, 20), textcolor=color.white, size=size.tiny)
                 array.push(drawnLabels, lb)
                 array.push(drawnLo, uLo)
                 array.push(drawnHi, uHi)
                 drawn += 1
-                if above and (na(nearAbove) or mid < nearAbove)
-                    nearAbove := mid
+                drawnCount := drawn
+                drawnMid = (uLo + uHi) / 2.0
+                if above and (na(nearAbove) or drawnMid < nearAbove)
+                    nearAbove := drawnMid
                     nearAboveScore := sc
-                if not above and (na(nearBelow) or mid > nearBelow)
-                    nearBelow := mid
+                if not above and (na(nearBelow) or drawnMid > nearBelow)
+                    nearBelow := drawnMid
                     nearBelowScore := sc
 
 // ── Break / retest / sweep events on bar close ───────────────────────
@@ -352,36 +394,42 @@ var float brokenLvl = na
 var int brokenDir = 0
 var int brokenBar = na
 var label[] evtLabels = array.new_label()
-addEvt(txt, col) =>
-    if showEvents
-        lb = label.new(bar_index, high, text=txt, style=label.style_label_down, color=col, textcolor=color.white, size=size.small)
+var int lastEvtBar = na
+addEvt(txt, col, yPrice, up) =>
+    // Label is CENTERED on the event candle tip (high for up events,
+    // low for down events): the text box itself sits on the candle,
+    // with no arrow gap that made it look detached on mobile.
+    // At most 3 tiny labels, at least 8 bars apart: no clutter.
+    if showEvents and (na(lastEvtBar) or bar_index - lastEvtBar >= 8)
+        lastEvtBar := bar_index
+        lb = label.new(bar_index, yPrice, text=txt, style=label.style_label_center, color=col, textcolor=color.white, size=size.tiny)
         array.push(evtLabels, lb)
-        while array.size(evtLabels) > 6
+        while array.size(evtLabels) > 3
             label.delete(array.shift(evtLabels))
     if useAlerts
         alert("C22 Levels " + syminfo.ticker + " " + txt + " @ " + fp(close), alert.freq_once_per_bar_close)
 
 if barstate.isconfirmed
     if showPools and not na(poolHHi) and high > poolHHi and close < poolHLo
-        addEvt("SWEEP EQH", color.new(#B7791F, 0))
+        addEvt("SWEEP EQH", color.new(#B7791F, 0), high, true)
     if showPools and not na(poolLLo) and low < poolLLo and close > poolLHi
-        addEvt("SWEEP EQL", color.new(#B7791F, 0))
+        addEvt("SWEEP EQL", color.new(#B7791F, 0), low, false)
     if showPrev and not na(pdh) and ta.crossover(close, pdh)
         brokenLvl := pdh
         brokenDir := 1
         brokenBar := bar_index
-        addEvt("BREAK PDH", color.new(#089981, 0))
+        addEvt("BREAK PDH", color.new(#089981, 0), high, true)
     if showPrev and not na(pdl) and ta.crossunder(close, pdl)
         brokenLvl := pdl
         brokenDir := -1
         brokenBar := bar_index
-        addEvt("BREAK PDL", color.new(#F23646, 0))
+        addEvt("BREAK PDL", color.new(#F23646, 0), low, false)
     if not na(brokenLvl) and brokenDir == 1 and bar_index > brokenBar and low <= brokenLvl + halfW and close > brokenLvl
-        addEvt("RETEST", color.new(#2962FF, 0))
+        addEvt("RETEST", color.new(#2962FF, 0), low, false)
         brokenLvl := na
         brokenDir := 0
     if not na(brokenLvl) and brokenDir == -1 and bar_index > brokenBar and high >= brokenLvl - halfW and close < brokenLvl
-        addEvt("RETEST", color.new(#2962FF, 0))
+        addEvt("RETEST", color.new(#2962FF, 0), high, true)
         brokenLvl := na
         brokenDir := 0
 
@@ -392,7 +440,7 @@ if showTable and barstate.islast
     cMain = color.new(#F8FAFC, 0)
     cDim = color.new(#CBD5E1, 0)
     table.cell(tbl, 0, 0, "C22 Levels v1", text_color=cMain, text_size=size.small)
-    table.cell(tbl, 1, 0, timeframe.period + " · zones", text_color=cDim, text_size=size.small)
+    table.cell(tbl, 1, 0, str.tostring(drawnCount) + "/" + str.tostring(maxZones) + " zones", text_color=cDim, text_size=size.small)
     table.cell(tbl, 0, 1, "Above", text_color=cDim, text_size=size.small)
     table.cell(tbl, 1, 1, fp(nearAbove) + " · " + f1(nearAboveScore) + "/10", text_color=cMain, text_size=size.small)
     table.cell(tbl, 0, 2, "Below", text_color=cDim, text_size=size.small)
